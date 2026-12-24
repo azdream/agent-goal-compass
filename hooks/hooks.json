@@ -1,0 +1,36 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "-I",
+              "${CLAUDE_PLUGIN_ROOT}/skills/compass/scripts/estc_hook.py"
+            ],
+            "timeout": 60,
+            "statusMessage": "Compass 확인 중"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "-I",
+              "${CLAUDE_PLUGIN_ROOT}/skills/compass/scripts/estc_stop.py"
+            ],
+            "timeout": 90,
+            "async": true
+          }
+        ]
+      }
+    ]
+  }
+}

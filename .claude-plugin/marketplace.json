@@ -1,0 +1,14 @@
+{
+  "name": "compass",
+  "owner": {
+    "name": "azdream"
+  },
+  "description": "Compass plugin marketplace",
+  "plugins": [
+    {
+      "name": "compass",
+      "source": "./",
+      "description": "Register a session goal (True North) and check whether later requests stay on course, judged by a Claude model of your choice or the TypeSafe Jev API. English, Korean and Japanese. Experimental."
+    }
+  ]
+}
