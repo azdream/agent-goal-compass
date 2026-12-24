@@ -196,6 +196,10 @@ claude plugin validate --strict .
 
 소개 페이지의 그림은 `python3 tools/build_images.py`로 다시 만듭니다(macOS, Chrome, `cwebp` 필요). 테스트는 네트워크와 키를 쓰지 않습니다. TypeSafe, Anthropic과 제휴한 프로젝트가 아닙니다.
 
+## 후원
+
+Compass가 항로를 지키는 데 도움이 됐다면 [PayPal](https://paypal.me/ethices)로 개발을 응원해 주세요. ☕ 한국 PayPal 계정에서는 보낼 수 없을 수 있습니다.
+
 ## 라이선스
 
 [MIT](LICENSE) 라이선스입니다. 상업적 이용을 포함해 자유롭게 쓰고, 고치고, 배포할 수 있습니다. 배포할 때는 저작권 표시와 라이선스 문구를 함께 넣어 주세요. 보증 없이 있는 그대로 제공합니다.
