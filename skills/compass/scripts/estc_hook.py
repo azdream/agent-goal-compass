@@ -31,6 +31,8 @@ GATE_TIMEOUT = 50  # Claude 판정은 보통 6초 안팎, 높은 모델은 더 �
 AUTOMATED = re.compile(r"^\s*(?:<(?:agent-message|task-notification|side-sessions-event|ci-monitor-event)\b"
                        r"|\[SYSTEM NOTIFICATION|Another Claude session sent a message)")
 SKIP = re.compile(r"^\s*/")
+# 사용자가 직접 실행한 터미널 명령과 출력뿐인 메시지. 뒤에 사람이 덧붙인 말이 있으면 검증한다.
+SHELL = re.compile(r"\s*<bash-(?:input|stdout|stderr)>.*</bash-(?:input|stdout|stderr)>\s*", re.DOTALL)
 SET_GOAL = re.compile(r"^\s*(?:<command-(?:message|name)>)?/?compass:goal\b", re.IGNORECASE)
 
 
@@ -191,7 +193,7 @@ def main():
     if SET_GOAL.match(prompt):  # 이 세션에서 목표를 직접 정했으면 이전 목표를 묻지 않는다
         already_reminded(f"{session_id}:goal")
         return
-    if len(prompt) < MIN_LEN or SKIP.match(prompt) or AUTOMATED.match(prompt):
+    if len(prompt) < MIN_LEN or SKIP.match(prompt) or AUTOMATED.match(prompt) or SHELL.fullmatch(prompt):
         return
 
     multi = is_multi_scope(prompt)

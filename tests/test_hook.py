@@ -124,6 +124,14 @@ class TestHook(unittest.TestCase):
                   "[SYSTEM NOTIFICATION - NOT USER INPUT] 작업 완료"):
             self.assertEqual(self.run_hook(p, self.goal), "silent", p)
 
+    def test_terminal_commands_are_not_sent(self):
+        shell = "<bash-input>open -R posts/card.png</bash-input>"
+        result = "<bash-stdout>첫 줄\n둘째 줄</bash-stdout><bash-stderr></bash-stderr>"
+        for p in (shell, result, shell + result, f"{shell}\n{result}\n"):
+            self.assertEqual(self.run_hook(p, self.goal), "silent", p)
+        for p in (f"{shell}{result} 이 오류를 고쳐 주세요", "<bash-input> 태그를 화면에서 숨겨 주세요"):  # 사람이 덧붙인 요청은 검증한다
+            self.assertNotEqual(self.run_hook(p, self.goal), "silent", p)
+
     def test_git_request_does_not_use_up_the_reminder(self):
         got = [self.run_hook(p, self.no_goal, "S") for p in (GIT_ONLY[0], NORMAL[0], NORMAL[1], MULTI[0])]
         self.assertEqual(got, ["silent", "remind", "silent", "required"])
