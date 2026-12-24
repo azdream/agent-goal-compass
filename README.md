@@ -196,6 +196,10 @@ claude plugin validate --strict .
 
 Tests use no network and no key. To rebuild the images on this page, run `python3 tools/build_images.py` (needs macOS, Chrome and `cwebp`). This project isn't affiliated with TypeSafe or Anthropic.
 
+## Support
+
+If Compass kept you on course, you can support its development through [PayPal](https://paypal.me/ethices). ☕
+
 ## License
 
 Released under the [MIT License](LICENSE). You can use, modify and distribute it freely, including commercially. When you distribute it, include the copyright notice and license text. It's provided as is, without warranty.
