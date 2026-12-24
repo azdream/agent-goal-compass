@@ -201,7 +201,7 @@ claude plugin validate --strict .
 
 ## 支援
 
-Compass が針路を保つ助けになったら、[PayPal](https://paypal.me/ethices) で開発を応援していただけるとうれしいです。☕
+Compass が針路を保つ助けになったら、[Buy Me a Coffee](https://buymeacoffee.com/ethices) または [PayPal](https://paypal.me/ethices) で開発を応援していただけるとうれしいです。☕
 
 ## ライセンス
 

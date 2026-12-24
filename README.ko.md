@@ -201,7 +201,7 @@ claude plugin validate --strict .
 
 ## 후원
 
-Compass가 항로를 지키는 데 도움이 됐다면 [PayPal](https://paypal.me/ethices)로 개발을 응원해 주세요. ☕ 한국 PayPal 계정에서는 보낼 수 없을 수 있습니다.
+Compass가 항로를 지키는 데 도움이 됐다면 [Buy Me a Coffee](https://buymeacoffee.com/ethices)나 [PayPal](https://paypal.me/ethices)로 개발을 응원해 주세요. ☕ 한국 PayPal 계정에서는 보낼 수 없을 수 있으니 Buy Me a Coffee를 이용해 주세요.
 
 ## 라이선스
 

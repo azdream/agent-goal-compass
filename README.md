@@ -201,7 +201,7 @@ Tests use no network and no key. To rebuild the images on this page, run `python
 
 ## Support
 
-If Compass kept you on course, you can support its development through [PayPal](https://paypal.me/ethices). ☕
+If Compass kept you on course, you can support its development through [Buy Me a Coffee](https://buymeacoffee.com/ethices) or [PayPal](https://paypal.me/ethices). ☕
 
 ## License
 
