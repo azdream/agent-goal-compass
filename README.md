@@ -24,7 +24,7 @@ So I put a compass on it.
 
 Here the goal is "Build onboarding that gets new users to a first result within 10 minutes".
 
-**"Write code that shows sample data when the list is empty"**
+**"Add a sample data button to the empty list screen so new users can see their first result right away"**
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/en/pass-dark.svg"><img src="assets/en/pass.svg" alt="On course"></picture>
 
@@ -74,7 +74,7 @@ Check a request that has nothing to do with your goal.
 /compass:check Find a good restaurant for this weekend
 ```
 
-If you see **Off course**, you're ready. From now on, run `/compass:check <task>` before you start a task.
+If you see **Off course** or **Check course**, Compass is working: either way, it stopped the request. Which one you get depends on the judge and your goal. From now on, run `/compass:check <task>` before you start a task.
 
 ### Turn settings on or off
 
@@ -181,7 +181,7 @@ In a subfolder, Compass uses the goal of the nearest parent folder that has one.
 - **All of these figures come from small Korean samples we made ourselves.** They don't generalize, and accuracy in English and Japanese hasn't been measured.
 - After we set the thresholds, Jev got 11 of 14 new requests right and wrongly stopped 3 of 7 valid ones. The later setup, which includes work context, got 30 of 31 right. In a separate comparison with Jev on 23 requests, Claude Haiku got 20 to 22 right. Stronger models haven't been measured.
 - The judging criteria sent to the model are in Korean, whatever language you use.
-- In projects without work context, Compass may question valid requests.
+- In projects without work context, Compass may question valid requests. Jev can also pass a clearly worded request that has nothing to do with the goal: with an onboarding goal, "sort my vacation photos into folders by date" passed 4 of 6 times (English, Korean and Japanese, twice each).
 - **This isn't a security control.** Instructions inside a request can change the verdict. Approve risky actions separately.
 
 ## Development
