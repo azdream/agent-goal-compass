@@ -11,9 +11,9 @@ sys.path.insert(0, str(ROOT / "skills" / "compass" / "scripts"))
 import estc  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-GOALS = {"ko": "신규 사용자가 10분 안에 첫 결과를 얻게 하는 온보딩을 만든다",
-         "en": "Build onboarding that gets new users to a first result within 10 minutes",
-         "ja": "新規ユーザーが10分以内に最初の成果を得られるオンボーディングを作る"}
+GOALS = {"ko": "할 일 관리 앱의 신규 사용자가 10분 안에 첫 결과를 얻게 하는 온보딩을 만든다",
+         "en": "Build onboarding for our to-do app that gets new users to a first result within 10 minutes",
+         "ja": "タスク管理アプリの新規ユーザーが10分以内に最初の成果を得られるオンボーディングを作る"}
 DARK = (('fill="#faf9f5"', 'fill="#262624"'), ('stroke="#e3dfd3"', 'stroke="#4a4945"'), ('stroke="#dedacb"/><text', 'stroke="#4a4945"/><text'),
         ("fill:" + estc.INK, "fill:#faf9f5"), ("fill:" + estc.NOTE, "fill:#b0aea5"))
 

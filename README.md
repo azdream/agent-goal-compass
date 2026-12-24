@@ -22,7 +22,7 @@ So I put a compass on it.
 
 ## What it looks like
 
-Here the goal is "Build onboarding that gets new users to a first result within 10 minutes".
+Here the goal is "Build onboarding for our to-do app that gets new users to a first result within 10 minutes".
 
 **"Add a sample data button to the empty list screen so new users can see their first result right away"**
 
@@ -60,8 +60,10 @@ If the `/compass:` commands don't appear, run `/reload-plugins`.
 
 In the project you're working on, run this with your own goal in place of the example. Each project keeps its own goal, which also applies in its subfolders. Run the command again to change it.
 
+**Name what you're building.** A goal that says "onboarding for our to-do app" can filter out unrelated requests better than one that only says "onboarding" ([why](#accuracy-and-limits)).
+
 ```
-/compass:goal Build onboarding that gets new users to a first result within 10 minutes
+/compass:goal Build onboarding for our to-do app that gets new users to a first result within 10 minutes
 ```
 
 If Claude Code asks for permission, check that the command is `python3`, then allow it.
@@ -181,7 +183,8 @@ In a subfolder, Compass uses the goal of the nearest parent folder that has one.
 - **All of these figures come from small Korean samples we made ourselves.** They don't generalize, and accuracy in English and Japanese hasn't been measured.
 - After we set the thresholds, Jev got 11 of 14 new requests right and wrongly stopped 3 of 7 valid ones. The later setup, which includes work context, got 30 of 31 right. In a separate comparison with Jev on 23 requests, Claude Haiku got 20 to 22 right. Stronger models haven't been measured.
 - The judging criteria sent to the model are in Korean, whatever language you use.
-- In projects without work context, Compass may question valid requests. Jev can also pass a clearly worded request that has nothing to do with the goal: with an onboarding goal, "sort my vacation photos into folders by date" passed 4 of 6 times (English, Korean and Japanese, twice each).
+- In projects without work context, Compass may question valid requests.
+- **A goal that doesn't name the product can let unrelated requests through.** With Jev and no work context, the goal "Build onboarding that gets new users to a first result within 10 minutes" passed 4 of 18 unrelated requests, all of them about sorting vacation photos. Adding "for our to-do app" brought that to 0 of 18. We tested this on one goal only, in English, Korean and Japanese.
 - **This isn't a security control.** Instructions inside a request can change the verdict. Approve risky actions separately.
 
 ## Development
