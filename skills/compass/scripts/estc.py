@@ -1709,6 +1709,8 @@ def main(argv=None) -> int:
     goal = names.read_goal(names.goal_dir(project, source[0])) if source else " ".join(args.goal) if args.cmd == "intent" else load_session(project)["true_north"] if has_goal(project) else ""
     if getattr(args, "prompt", None) == "-":  # 목표가 없으면 요청의 글자로 언어를 고르므로 먼저 읽는다
         args.prompt = sys.stdin.read()
+    if not goal and args.cmd != "gate":  # 이 세션의 목표가 없으면 화면에 보여 줄 이전 목표의 언어를 쓴다
+        goal = (names.latest_goal(project) or ("",))[0]
     T.use(project, goal or getattr(args, "prompt", ""), GLOBAL_CONFIG)
     try:
         return {"setup": cmd_setup, "intent": cmd_intent, "gate": cmd_gate, "status": cmd_status,

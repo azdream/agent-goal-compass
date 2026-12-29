@@ -1327,6 +1327,12 @@ class TestSessions(Base):
             self.run_as("a", "intent", "Build the onboarding flow")
             self.assertIn("COURSE SET", self.run_as("n", "intent", "--continue", "a")[1])
 
+    def test_status_without_a_goal_speaks_the_language_of_the_previous_goal(self):
+        for goal, system, word in (("온보딩을 만든다", "en_US.UTF-8", "이전 목표"), ("Build the onboarding flow", "ko_KR.UTF-8", "Previous goal")):
+            with mock.patch.dict(os.environ, {"COMPASS_LANG": "", "LC_ALL": system, "LANG": system}):
+                self.run_as("a", "intent", goal)
+                self.assertIn(word, self.run_as("n", "status")[1])
+
     def test_labels_of_two_sessions_do_not_overwrite_each_other(self):
         for session, label in (("", "ok"), ("a", "wrong"), ("b", "ok")):
             self.run_as(session, "intent", f"목표 {session}")
