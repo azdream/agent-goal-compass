@@ -20,7 +20,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import estc_text as T  # noqa: E402
-from estc_names import env, find_root, goal_dir, previous_goal, read_goal, valid_session  # noqa: E402
+from estc_names import env, find_root, goal_dir, is_broken, previous_goal, read_goal, valid_session  # noqa: E402
 
 ESTC = Path(__file__).resolve().parent / "estc.py"
 STATE = Path.home() / ".cache" / "estc-hook" / "reminded.json"
@@ -207,7 +207,7 @@ def main():
     root = find_root(cwd, session)
     goal = read_goal(goal_dir(root, session))
     T.use(root, goal or prompt)
-    if not goal:
+    if not goal and not is_broken(goal_dir(root, session)):  # 깨졌으면 아래 gate가 원인을 알려 준다
         ask_for_goal(cwd, session, multi)
         return
 

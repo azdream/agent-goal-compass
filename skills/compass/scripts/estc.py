@@ -568,10 +568,33 @@ def session_path(project):
 
 
 def load_session(project) -> dict:
-    p = session_path(project)
-    if p.is_file():
-        return json.loads(p.read_text(encoding="utf-8"))
-    return {"true_north": None, "created": None, "history": []}
+    try:
+        return names.read_session(session_path(project).parent) or {"true_north": None, "created": None, "history": []}
+    except names.Unreadable as e:
+        raise ConfigError(t("목표 파일을 열 수 없습니다: {p} ({e}). 파일과 폴더의 권한을 확인하세요", p=session_path(project), e=e))
+    except ValueError:
+        raise ConfigError(t("목표 파일이 깨져 읽을 수 없습니다: {p}. `/compass:goal <목표>`로 다시 등록하면 깨진 파일은 옆에 보관하고 새로 시작합니다", p=session_path(project)))
+
+
+def set_aside_broken(project, session):
+    """새로 저장하기 전에 깨진 목표 파일을 옆에 복사해 둔다. 원본은 저장할 때 바로 바뀌므로, 그 사이 파일이 없어져 다른 상태 폴더(.estc)를 고르는 일이 없다. 판정 번호는 이미 붙인 라벨과 겹치지 않게 이어 간다."""
+    path = session_path(project)
+    try:
+        names.read_session(path.parent)
+        return
+    except names.Unreadable:
+        load_session(project)  # 열지 못할 뿐 멀쩡할 수 있으므로 옮기지 않고 원인을 알린다
+    except ValueError:
+        pass
+    used = [r["n"] for r in read_labels(project).values() if (r.get("session") or "") == SESSION and isinstance(r["n"], int)]
+    session["next_id"] = max([session.get("next_id", 1), *(n + 1 for n in used)])
+    base = kept = path.with_name(f"{path.name}.broken-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    i = 1
+    while kept.exists():  # 같은 초에 보관한 파일을 덮지 않는다
+        i += 1
+        kept = base.with_name(f"{base.name}-{i}")
+    shutil.copy2(path, kept)
+    print(f"{t('안내')}: " + t("깨진 목표 파일을 보관했습니다: {p}. 이전 판정 이력은 이어지지 않습니다.", p=kept))
 
 
 def has_goal(folder) -> bool:
@@ -1071,7 +1094,7 @@ def read_labels(project: pathlib.Path) -> dict:
     latest = {}
     path = labels_path(project)
     if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             if not line.strip():
                 continue
             try:
@@ -1273,7 +1296,9 @@ def continue_goal(source, project):
         return "", t("이어갈 이전 목표가 없습니다.")
     if found[1] and found[1] != names.goal_mark(goal):
         return "", t("보여 준 뒤에 그 목표가 바뀌었습니다. `estc.py status`로 다시 확인하세요.")
-    save_session(project, json.loads((old / "session.json").read_text(encoding="utf-8")))
+    session = names.read_session(old)
+    set_aside_broken(project, session)
+    save_session(project, session)
     try:
         write_private_json(work_path(project), json.loads((old / "work.json").read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -1292,13 +1317,14 @@ def cmd_intent(args, project):
         print(t("목표가 비어 있습니다."), file=sys.stderr)
         return 1
     else:
-        session = load_session(project)
+        session = {} if names.is_broken(session_path(project).parent) else load_session(project)
+        set_aside_broken(project, session)
         session.update(true_north=goal, created=datetime.datetime.now().isoformat(timespec="seconds"), history=[])
         save_session(project, session)
     print("✨ ─────────── N ─────────── ✨")
     print(t("🧭 True North 등록: {g}", g=goal))
     print(t("✨ ─────── 항로 고정 ─────── ✨"))
-    if args.source and args.parent:
+    if args.parent and args.parent == project:
         print(f"{t('목표 위치')}: {t('상위 폴더 {p}', p=args.parent)}")
     elif args.parent:
         print(f"{t('안내')}: " + t("상위 폴더({p})의 목표는 그대로 두고 이 폴더에만 등록했습니다. "
@@ -1691,8 +1717,10 @@ def main(argv=None) -> int:
     here = project = pathlib.Path(args.project or os.getcwd()).expanduser().resolve()
     args.parent = None  # 현재 폴더 대신 쓰는(등록할 때는 그대로 두는) 상위 폴더. --project를 주면 그 폴더만 본다
     root = here if args.project or has_goal(here) else find_root(here)
-    adding = args.cmd == "setup" or args.cmd == "intent" and not args.source  # 상위 폴더 대신 현재 폴더에 만드는 명령
-    if not args.project and not has_goal(root) and not adding:  # 이 세션의 목표가 없어도 설정과 라벨은 이전 목표가 있는 폴더의 것을 쓴다
+    broken, damaged = names.is_broken(names.goal_dir(root, SESSION)), root
+    repair = broken and not names.is_unreadable(names.goal_dir(root, SESSION))
+    adding = args.cmd == "setup" or args.cmd == "intent" and not args.source and not repair  # 상위 폴더 대신 현재 폴더에 만드는 명령. 깨진 목표는 있던 자리에서 되살린다
+    if not args.project and not has_goal(root) and not adding and not broken:  # 이 세션의 목표가 없어도 설정과 라벨은 이전 목표가 있는 폴더의 것을 쓴다
         root = (names.previous_goal(here) or (root,))[0]
     if not args.project and getattr(args, "source", None) and not has_goal(root):  # 이어올 목표가 있는 가까운 폴더에 등록한다
         found = names.split_source(args.source)
@@ -1707,13 +1735,20 @@ def main(argv=None) -> int:
             elif args.cmd == "source" and args.action != "auto":
                 args.value = local(args.value)
     source = names.split_source(getattr(args, "source", None) or "")
-    goal = names.read_goal(names.goal_dir(project, source[0])) if source else " ".join(args.goal) if args.cmd == "intent" else load_session(project)["true_north"] if has_goal(project) else ""
+    goal = names.read_goal(names.goal_dir(project, source[0])) if source else " ".join(args.goal) if args.cmd == "intent" else names.read_goal(names.goal_dir(project, SESSION))
     if getattr(args, "prompt", None) == "-":  # 목표가 없으면 요청의 글자로 언어를 고르므로 먼저 읽는다
         args.prompt = sys.stdin.read()
     if not goal and args.cmd != "gate":  # 이 세션의 목표가 없으면 화면에 보여 줄 이전 목표의 언어를 쓴다
         goal = (names.latest_goal(project) or ("",))[0]
     T.use(project, goal or getattr(args, "prompt", ""), GLOBAL_CONFIG)
     try:
+        if args.cmd in ("doctor", "config", "source", "setup") or broken and args.cmd == "intent" and project != damaged:  # 목표를 읽지 않거나 다른 폴더에 등록하는 명령도 깨진 것을 알린다
+            try:
+                load_session(damaged)
+            except ConfigError as e:
+                print(f"❌ {e}", file=sys.stderr)
+                if args.cmd == "doctor":
+                    return 1
         return {"setup": cmd_setup, "intent": cmd_intent, "gate": cmd_gate, "status": cmd_status,
                 "doctor": cmd_doctor, "config": cmd_config, "source": cmd_source, "label": cmd_label}[args.cmd](args, project)
     except ConfigError as e:

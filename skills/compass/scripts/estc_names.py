@@ -52,11 +52,67 @@ def goal_dir(project, session):
     return state_dir(project) / SESSIONS / session if session else state_dir(project)
 
 
+class Unreadable(ValueError):
+    """목표 파일이 깨진 것이 아니라 권한 등으로 열지 못함."""
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and abs(v) < 1e6  # NaN과 화면에 쓸 수 없는 큰 수는 받지 않는다
+
+
+def _entry_ok(h):
+    """이력 한 건에 화면 표시와 라벨이 늘 쓰는 값이 있는지."""
+    if not (isinstance(h, dict) and all(isinstance(h.get(k), str) for k in ("ts", "prompt", "status"))
+            and isinstance(h.get("n"), (int, type(None))) and isinstance(h.get("session"), (str, type(None)))):
+        return False
+    metrics = h.get("metrics")
+    return metrics is None or isinstance(metrics, dict) and all(_number(metrics.get(k)) for k in ("direction", "alignment"))
+
+
+def read_session(folder):
+    """folder/session.json의 내용. 없으면 빈 dict, 형식이 깨졌으면 ValueError, 열지 못하면 Unreadable."""
+    try:
+        data = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        json.dumps(data, ensure_ascii=False).encode("utf-8")  # 화면과 파일에 쓸 수 없는 글자가 있으면 ValueError
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except OSError as e:
+        raise Unreadable(e.strerror or type(e).__name__) from e
+    except RecursionError as e:
+        raise ValueError("nested too deeply") from e
+    if not (isinstance(data, dict) and isinstance(data.get("true_north"), (str, type(None)))
+            and isinstance(data.get("next_id", 1), int) and isinstance(data.get("history", []), list)
+            and all(_entry_ok(h) for h in data.get("history", []))):
+        raise ValueError("unexpected format")
+    return data
+
+
+def is_broken(folder):
+    """목표 파일이 있는데 읽을 수 없는지. 들여다볼 수 없는 폴더(다른 사용자의 것 등)는 목표가 없는 것으로 본다."""
+    if not os.path.isfile(folder / "session.json"):
+        return False
+    try:
+        read_session(folder)
+        return False
+    except ValueError:
+        return True
+
+
+def is_unreadable(folder):
+    try:
+        read_session(folder)
+    except Unreadable:
+        return True
+    except ValueError:
+        pass
+    return False
+
+
 def read_goal(folder):
     """folder/session.json의 목표. 없거나 깨졌으면 빈 문자열."""
     try:
-        return (json.loads((folder / "session.json").read_text(encoding="utf-8")).get("true_north") or "").strip()
-    except (OSError, ValueError, AttributeError):
+        return (read_session(folder).get("true_north") or "").strip()
+    except ValueError:
         return ""
 
 
@@ -70,8 +126,11 @@ def _upward(start):
 
 
 def find_root(start, session):
-    """이 세션의 목표가 등록된 가장 가까운 폴더(자신 포함 상위로). 없으면 start 그대로."""
-    return next((d for d in _upward(start) if read_goal(goal_dir(d, session))), Path(start).resolve())
+    """이 세션의 목표가 등록된 가장 가까운 폴더(자신 포함 상위로). 없으면 start 그대로.
+
+    목표 파일이 깨진 폴더에서도 멈춘다. 목표가 없는 것으로 보고 조용히 지나치지 않기 위해서다.
+    """
+    return next((d for d in _upward(start) if read_goal(goal_dir(d, session)) or is_broken(goal_dir(d, session))), Path(start).resolve())
 
 
 def goal_mark(goal):

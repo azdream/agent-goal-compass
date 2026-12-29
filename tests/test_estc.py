@@ -1328,6 +1328,144 @@ class TestSessions(Base):
             self.run_as("a", "intent", "Build the onboarding flow")
             self.assertIn("COURSE SET", self.run_as("n", "intent", "--continue", "a")[1])
 
+    def test_damaged_goal_file_is_reported_and_kept(self):
+        for i, bad in enumerate(("{", "", "[]", '{"true_north": 3}', '{"true_north": "x", "history": [1]}', '{"history": null}',
+                                 '{"true_north": "x", "history": [{}]}', '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "metrics": {}}]}',
+                                 "[" * 200000, '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "n": [1]}]}', '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "n": "1"}]}', '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "n": 1.5}]}', '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "n": 1, "session": ["a"]}]}', '{"true_north": "x", "history": [{"ts": "t", "prompt": "p", "status": "PASS", "metrics": {"direction": 1' + '0' * 400 + ', "alignment": 1}}]}', '{"true_north": "\\ud800"}')):
+            for session in ("", f"s{i}"):
+                with self.subTest(bad=bad, session=session):
+                    self.run_as(session, "intent", GOAL)
+                    self.check(session)
+                    n = estc.names.read_session(estc.names.goal_dir(self.project, session))["next_id"] - 1
+                    self.run_as(session, "label", "ok")
+                    folder = estc.names.goal_dir(self.project, session)
+                    (folder / "session.json").write_text(bad, encoding="utf-8")
+                    self.sent.clear()
+                    for argv in (("status",), ("gate", "--prompt", "버튼을 추가해줘"), ("label", "list"), ("doctor",)):
+                        code, out = self.run_as(session, *argv)
+                        self.assertEqual(code, 1)
+                        self.assertIn("목표 파일이 깨져", out)
+                    self.assertIn("목표 파일이 깨져", self.run_as(session, "config")[1])
+                    self.assertEqual(self.sent, {})
+                    self.assertEqual((folder / "session.json").read_text(encoding="utf-8"), bad)  # 읽기만 한 명령은 파일을 건드리지 않는다
+                    code, out = self.run_as(session, "intent", "다시 정한 목표")
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("보관했습니다", out)
+                    self.assertIn(bad, [p.read_text(encoding="utf-8") for p in folder.glob("session.json.broken-*")])
+                    self.check(session)
+                    history = estc.names.read_session(folder)["history"]
+                    self.assertGreater(history[0]["n"], n)  # 옛 라벨이 새 판정에 붙지 않는다
+                    for p in folder.glob("session.json.broken-*"):
+                        p.unlink()
+
+    def test_damaged_parent_goal_is_repaired_in_place(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        for session in ("", "a"):
+            self.run_as(session, "intent", GOAL)
+            folder = estc.names.goal_dir(self.project, session)
+            (folder / "session.json").write_text("{", encoding="utf-8")
+            r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", session, "intent", "새 목표"], cwd=sub, capture_output=True, text=True,
+                               env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"목표 위치: 상위 폴더 {self.project.resolve()}", r.stdout)
+            self.assertEqual(estc.names.read_goal(folder), "새 목표")
+            self.assertFalse((sub / ".compass").exists())
+
+    def test_repair_never_switches_to_the_old_state_folder(self):
+        for session in ("", "a"):
+            for argv in (("intent", "새 목표"), ("intent", "--continue", "b")):
+                with self.subTest(session=session, argv=argv):
+                    project = self.project / f"p{session}{len(argv)}"
+                    project.mkdir()
+                    self.run_as(session, "intent", GOAL, project=project)
+                    (project / ".compass").rename(project / ".estc")
+                    new = project / ".compass"
+                    (new / "sessions/a").mkdir(parents=True)
+                    (new / ".gitignore").write_text("*\n")  # 0.6 폴더의 이름만 바꾸면 표시 줄이 없다
+                    broken = new / ("sessions/a/session.json" if session else "session.json")
+                    broken.write_text("{")
+                    if "b" in argv:
+                        (new / "sessions/b").mkdir()
+                        (new / "sessions/b/session.json").write_text(json.dumps({"true_north": "새 목표", "history": []}))
+                    old = {p: p.read_bytes() for p in (project / ".estc").rglob("*") if p.is_file()}
+                    code, out = self.run_as(session, *argv, project=project)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(json.loads(broken.read_text(encoding="utf-8"))["true_north"], "새 목표")
+                    self.assertEqual([p.read_text() for p in broken.parent.glob("*.broken-*")], ["{"])
+                    self.assertEqual(old, {p: p.read_bytes() for p in (project / ".estc").rglob("*") if p.is_file()})
+
+    def test_every_damaged_copy_is_kept_even_with_unreadable_labels(self):
+        self.run_as("a", "intent", GOAL)
+        folder = estc.names.goal_dir(self.project, "a")
+        self.check("a")
+        self.run_as("a", "label", "ok")
+        with (self.project / ".compass/labels.jsonl").open("ab") as f:
+            f.write(b"\xff\xfe\n")
+        for i in range(4):
+            (folder / "session.json").write_text("{" * (i + 1), encoding="utf-8")
+            self.assertEqual(self.run_as("a", "intent", GOAL)[0], 0)
+        self.assertEqual(sorted(p.read_text(encoding="utf-8") for p in folder.glob("*.broken-*")), ["{", "{{", "{{{", "{{{{"])
+        self.assertEqual(estc.names.read_session(folder)["next_id"], 2)
+
+    @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
+    def test_goal_without_permission_is_not_moved(self):
+        self.run_as("a", "intent", GOAL)
+        path = self.project / ".compass/sessions/a/session.json"
+        path.chmod(0)
+        for argv in (("status",), ("intent", "새 목표")):
+            code, out = self.run_as("a", *argv)
+            self.assertEqual(code, 1)
+            self.assertIn("권한을 확인하세요", out)
+        sub = self.project / "sub"
+        sub.mkdir()
+        run = lambda *argv, cwd: subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "a", *argv], cwd=cwd, capture_output=True, text=True,
+                                                env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        r = run("intent", "하위 목표", cwd=sub)  # 열 수 없는 상위 목표가 하위 폴더의 등록을 막지 않는다
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("권한을 확인하세요", r.stderr)
+        self.assertTrue((sub / ".compass/sessions/a/session.json").exists())
+        path.chmod(0o600)
+        self.assertEqual(self.saved("a")["true_north"], GOAL)
+        (self.project / ".compass").chmod(0)
+        r = run("doctor", cwd=self.project)
+        (self.project / ".compass").chmod(0o700)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("권한을 확인하세요", r.stderr)
+
+    def test_continuing_in_a_subfolder_mentions_the_damaged_parent(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        self.run_as("a", "intent", GOAL)
+        self.run_as("b", "intent", "하위 목표", project=sub)
+        (self.project / ".compass/sessions/a/session.json").write_text("{")
+        r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "a", "intent", "--continue", "b"], cwd=sub, capture_output=True, text=True,
+                           env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("목표 파일이 깨져", r.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
+    def test_folder_that_cannot_be_opened_is_not_damaged(self):
+        state, sub = self.project / ".compass", self.project / "sub"
+        state.mkdir(exist_ok=True); sub.mkdir()
+        state.chmod(0)
+        try:
+            r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "n", "status"], cwd=sub, capture_output=True, text=True,
+                               env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        finally:
+            state.chmod(0o700)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("미설정", r.stdout)
+
+    def test_damaged_goal_can_be_replaced_by_continuing(self):
+        self.run_as("a", "intent", GOAL)
+        self.run_as("n", "intent", "x")
+        (self.project / ".compass/sessions/n/session.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.run_as("n", "intent", "--continue", "a")[0], 0)
+        self.assertEqual(self.saved("n")["true_north"], GOAL)
+        (self.project / ".compass/sessions/a/session.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.run_as("m", "intent", "--continue", "a")[0], 1)  # 깨진 목표는 이어올 수 없다
+
     def test_shown_command_works_from_another_folder(self):
         project, other = self.project.resolve() / "my app", self.project.resolve() / "other"
         project.mkdir(); other.mkdir()

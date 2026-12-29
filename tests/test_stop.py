@@ -81,6 +81,14 @@ class TestStop(unittest.TestCase):
         self.run_stop(session="a")
         self.assertTrue((folder / "work_error.json").exists())
 
+    def test_damaged_goal_is_left_alone(self):
+        path = self.project / ".compass" / "session.json"
+        path.write_text("{", encoding="utf-8")
+        self.reply("{}")
+        self.run_stop()
+        self.assertFalse((self.dir / "sent").exists())
+        self.assertEqual(path.read_text(encoding="utf-8"), "{")
+
     def test_small_talk_is_skipped(self):
         self.assertIsNone(self.run_stop("이건 왜 그래?", tools=()))
 

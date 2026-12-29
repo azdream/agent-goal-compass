@@ -179,6 +179,19 @@ class TestHook(unittest.TestCase):
         self.assertIn("'--session', 'S', 'gate'", text)
         self.assertNotIn("이전 목표", text)
 
+    def test_damaged_goal_is_reported_from_the_folder_that_has_it(self):
+        (self.dir / "estc.py").write_text("import sys\nprint('STUB 깨짐', sys.argv[2])\nsys.exit(1)\n")
+        self.save(self.goal, "내 목표", "S")
+        (self.goal / ".compass/sessions/S/session.json").write_text("{")
+        sub = self.goal / "repo"
+        sub.mkdir()
+        for cwd, bad in ((self.goal, "{"), (sub, "{"), (self.goal, "[" * 200000)):
+            (self.goal / ".compass/sessions/S/session.json").write_text(bad)
+            for _ in range(2):  # 고칠 때까지 조용히 넘어가지 않는다
+                text = self.raw(NORMAL[0], cwd)
+                self.assertIn(f"STUB 깨짐 {self.goal.resolve()}", text)
+                self.assertIn("조용히 통과시키지 말고", text)
+
     def test_multi_scope_requires_a_goal_every_time(self):
         for _ in range(2):
             text = self.raw(MULTI[0], self.goal)
