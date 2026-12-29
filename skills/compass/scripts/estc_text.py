@@ -105,6 +105,16 @@ TEXT = {
     "정리 형식이 맞지 않음": ("unexpected summary format", "まとめの形式が一致しません"),
     "설정 오류: {e}": ("Config error: {e}", "設定エラー: {e}"),
     # 목표 등록
+    "이전 목표": ("Previous goal", "前の目標"),
+    "{g} (이어가기: `estc.py intent --continue {s}`)": ("{g} (to continue it: `estc.py intent --continue {s}`)", "{g} (続ける場合: `estc.py intent --continue {s}`)"),
+    "보여 준 뒤에 그 목표가 바뀌었습니다. `estc.py status`로 다시 확인하세요.":
+        ("That goal has changed since it was shown. Check again with `estc.py status`.", "表示した後にその目標が変わりました。`estc.py status` でもう一度確認してください。"),
+    "이 세션에는 이미 목표가 있습니다. 바꾸려면 `/compass:goal <새 목표>`를 쓰세요.":
+        ("This session already has a goal. To change it, use `/compass:goal <new goal>`.",
+         "このセッションにはすでに目標があります。変えるには `/compass:goal <新しい目標>` を使ってください。"),
+    "이어갈 이전 목표가 없습니다.": ("There is no previous goal to continue.", "続けられる前の目標がありません。"),
+    "새 목표와 --continue는 함께 쓸 수 없습니다.": ("A new goal can't be combined with --continue.", "新しい目標と --continue は同時に使えません。"),
+    "세션 ID 형식이 맞지 않습니다: {s}": ("Invalid session ID: {s}", "セッション ID の形式が正しくありません: {s}"),
     "목표가 비어 있습니다.": ("The goal is empty.", "目標が空です。"),
     "🧭 True North 등록: {g}": ("🧭 True North set: {g}", "🧭 True North 登録: {g}"),
     "✨ ─────── 항로 고정 ─────── ✨": ("✨ ────── COURSE SET ────── ✨", "✨ ─────── 針路固定 ─────── ✨"),

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compass UserPromptSubmit 훅: 목표 제안과 자동 방향 검증.
 
-- True North 미설정: 세션당 1회, 목표 문장을 제안해 확인받은 뒤 등록하도록 안내한다(자동 등록 안 함).
-- 새 세션의 첫 요청: 이전에 등록한 목표를 보여 주고 이어갈지 한 번 묻는다. 하위 폴더에서는 가까운 상위 폴더의 목표를 쓴다.
+- 목표는 세션마다 따로다. 이 세션의 목표가 없으면 판정하지 않고, 세션당 1회 목표 문장을 제안해 확인받은 뒤 등록하도록 안내한다(자동 등록 안 함).
+- 이전 세션의 목표가 있으면 같은 안내에서 이어갈지 묻는다. 하위 폴더에서는 상위 폴더에 등록한 이 세션의 목표를 쓴다.
 - True North 설정됨: 요청마다 `estc.py gate`를 호출하고 PASS는 조용히 통과, DRIFT/CLARIFY/비활성만 알린다.
 - 현재 워크스페이스의 순수 Git 작업(커밋, 푸시, PR/MR, 브랜치·워크트리 정리)은 목표 제안과 gate를 건너뛴다.
 - 여러 프로젝트·모듈에 걸친 변경은 Git 작업이어도 예외가 아니며, 목표가 없으면 매번 등록을 요구한다.
@@ -20,10 +20,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import estc_text as T  # noqa: E402
-from estc_names import env, state_dir  # noqa: E402
+from estc_names import env, find_root, goal_dir, previous_goal, read_goal, valid_session  # noqa: E402
 
 ESTC = Path(__file__).resolve().parent / "estc.py"
-INTENT = f'python3 -I {shlex.quote(str(ESTC))} intent "<문장>" --image'
 STATE = Path.home() / ".cache" / "estc-hook" / "reminded.json"
 MIN_LEN = 12
 GATE_TIMEOUT = 50  # Claude 판정은 보통 6초 안팎, 높은 모델은 더 걸린다
@@ -134,25 +133,6 @@ CAREFUL = "삭제, 배포, 외부 전송처럼 되돌리기 어려운 작업은 
 WARN = "`모델 경고:` 줄이 있으면 글자로 보여 주세요."
 
 
-def true_north(cwd):
-    try:
-        data = json.loads((state_dir(cwd) / "session.json").read_text(encoding="utf-8"))
-        return (data.get("true_north") or "").strip()
-    except (OSError, ValueError):
-        return ""
-
-
-def find_root(start):
-    """목표가 등록된 가장 가까운 폴더(자신 포함 상위로). 없으면 start 그대로. 홈 폴더와 최상위의 목표는 하위에 적용하지 않는다."""
-    here, home = Path(start).resolve(), Path.home().resolve()
-    for d in (here, *here.parents):
-        if d != here and d in (home, Path(d.anchor)):
-            break
-        if true_north(d):
-            return d
-    return here
-
-
 def already_reminded(session_id):
     """처음이면 기록하고 False. 세션마다 한 번만 안내하거나 묻는 데 쓴다."""
     try:
@@ -180,6 +160,31 @@ def vagueness(code, out):
     return "clear" if rest and rest[0].strip().startswith(T.CLEAR_LINES) else "vague"
 
 
+def ask_for_goal(cwd, session, multi):
+    """이 세션의 목표가 없을 때. 이전 목표로 판정하지 않고, 새 목표를 정할지 이어갈지 세션당 한 번만 묻는다."""
+    if not multi and session and already_reminded(f"{session}:own"):  # 0.7이 남긴 기록과 겹치지 않는 이름
+        return
+    previous = previous_goal(cwd)  # (폴더, 목표, 이어가기 값)
+    root = previous[0] if previous else Path(cwd).resolve()
+    run = f"python3 -I {shlex.quote(str(ESTC))} --project {shlex.quote(str(root))} --session {shlex.quote(session)} intent"
+    new = f'`{run} "<문장>" --image`'
+    old = ""
+    if previous:
+        where = "" if root == Path(cwd).resolve() else f" (상위 폴더 {root}에 등록됨)"
+        old = (f"이전 목표{where}: {previous[1]}\n이전 목표는 다른 세션의 것이라 이번 요청을 판정하는 데 쓰지 않았습니다. "
+               f"사용자가 이어가겠다고 하면 새로 등록하지 말고 `{run} --continue {shlex.quote(previous[2])} --image`를 실행하세요(판정 이력도 함께 옵니다).\n")
+    choice = "이전 목표를 그대로 보여 주고, 제안한 새 목표와 이전 목표 이어가기 중 무엇으로 할지 " if previous else ""
+    if multi:
+        emit("[Compass 자동] 여러 프로젝트·모듈에 걸친 변경 요청인데 이 세션에는 True North가 없습니다. Git 작업 예외가 적용되지 않습니다.\n"
+             f"{old}지침: 작업을 시작하기 전에 대상 범위를 담은 목표 문장 한 줄을 제안하고, {choice}사용자 확인을 받으세요. "
+             f"새 목표로 확인되면 {new}으로 등록한 뒤 진행하세요. 사용자 확인 전에는 등록하지 마세요.")
+        return
+    emit(f"[Compass 자동] 이 세션에는 True North가 아직 없습니다.\n{old}"
+         f"지침: 사용자의 첫 요청을 바탕으로 목표 문장 한 줄을 제안하고, {choice}사용자 확인을 받으세요. "
+         f"새 목표로 확인되면 {new}으로 등록하세요. 사용자 확인 전에는 등록하지 말고, 사용자가 원치 않으면 목표 없이 진행합니다. "
+         "답할 사용자가 없는 실행(claude -p 등)이면 묻거나 등록하지 말고 요청을 진행하세요. 이 안내는 세션당 한 번만 나옵니다.")
+
+
 def main():
     if not enabled():
         return
@@ -189,9 +194,8 @@ def main():
         return
     prompt = (data.get("prompt") or "").strip()
     cwd = data.get("cwd") or os.getcwd()
-    session_id = data.get("session_id") or ""
-    if SET_GOAL.match(prompt):  # 이 세션에서 목표를 직접 정했으면 이전 목표를 묻지 않는다
-        already_reminded(f"{session_id}:goal")
+    session = valid_session(data.get("session_id"))
+    if SET_GOAL.match(prompt):  # 목표를 직접 정하는 요청은 판정하거나 되묻지 않는다
         return
     if len(prompt) < MIN_LEN or SKIP.match(prompt) or AUTOMATED.match(prompt) or SHELL.fullmatch(prompt):
         return
@@ -200,48 +204,21 @@ def main():
     if not multi and is_git_only(prompt):
         return
 
-    root = find_root(cwd)
-    goal = true_north(root)
+    root = find_root(cwd, session)
+    goal = read_goal(goal_dir(root, session))
     T.use(root, goal or prompt)
     if not goal:
-        already_reminded(f"{session_id}:goal")  # 이제 등록하는 목표는 이 세션의 것이므로 다시 묻지 않는다
-        if multi:
-            emit("[Compass 자동] 여러 프로젝트·모듈에 걸친 변경 요청인데 True North가 없습니다. Git 작업 예외가 적용되지 않습니다. "
-                 "작업을 시작하기 전에 대상 범위를 담은 목표 문장 한 줄을 제안해 사용자 확인을 받고, 확인되면 "
-                 f"`{INTENT}`으로 등록한 뒤 진행하세요. "
-                 "사용자 확인 전에는 등록하지 마세요.")
-            return
-        if session_id and already_reminded(session_id):
-            return
-        emit("[Compass 자동] 이 프로젝트에는 True North가 아직 없습니다. 사용자의 첫 요청을 바탕으로 목표 문장 한 줄을 "
-             "제안해 사용자 확인을 받고, 확인되면 "
-             f"`{INTENT}`으로 "
-             "등록하세요. 사용자 확인 전에는 등록하지 말고, 사용자가 원치 않으면 넘어갑니다. 이 안내는 세션당 한 번만 나옵니다.")
+        ask_for_goal(cwd, session, multi)
         return
 
     try:
-        r = subprocess.run([sys.executable, "-I", str(ESTC), "--project", str(root), "gate", "--prompt", "-", "--image"],
+        r = subprocess.run([sys.executable, "-I", str(ESTC), "--project", str(root), "--session", session, "gate", "--prompt", "-", "--image"],
                            input=prompt, capture_output=True, text=True, timeout=GATE_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         emit(f"[Compass 자동] 방향 검증을 실행하지 못했습니다({type(e).__name__}). 검증 없이 진행하되 사용자에게 알리세요.")
         return
     out = (r.stdout or r.stderr or "").strip()
     vague = vagueness(r.returncode, out)
-    if session_id and not already_reminded(f"{session_id}:goal"):
-        where = "" if root == Path(cwd).resolve() else f" (상위 폴더 {root}에 등록됨)"
-        verdict = ("이번 요청은 이 목표에 맞습니다." if r.returncode == 0 else
-                   "이번 요청은 방향이 맞고 표현만 모호합니다(아래의 '확인 필요'에 해당하지 않습니다). 판정은 보여 주지 말고, 이어가면 뜻이 분명할 때 "
-                   f"진행하고 아니면 물으세요. {CAREFUL}" + "".join(f"\n{line.strip()}\n{WARN}" for line in out.splitlines()
-                                                                if line.strip().startswith(f"{T.t('모델 경고')}:"))
-                   if vague == "clear" else
-                   f"이번 요청의 판정(종료코드 {r.returncode}):\n{out}\n{SHOW}")
-        emit(f"[Compass 자동] 새 세션의 첫 요청입니다. 이전에 등록한 목표가 남아 있습니다{where}.\n이전 목표: {goal}\n{verdict}\n"
-             "지침: 작업을 시작하기 전에 이전 목표를 그대로 보여 주고, 이어갈지 새로 정할지 한 번만 물은 뒤 멈추세요. "
-             "이어가면 다시 등록하지 말고(판정 이력이 지워집니다) 이번 요청을 진행하세요. 판정이 이탈이나 확인 필요였다면 그 점도 같은 질문에서 함께 확인받으세요. "
-             f"새로 정하면 사용자가 확인한 문장만 `{INTENT.replace(' intent ', f' --project {shlex.quote(str(root))} intent ')}`으로 등록하세요. "
-             "답할 사용자가 없는 실행(claude -p 등)이면 묻지 말고 이전 목표를 이어가되, 이번 요청의 판정이 이탈이나 확인 필요면 작업하지 말고 판정을 보고하세요. "
-             "이 질문은 세션당 한 번만 나옵니다.")
-        return
     if r.returncode == 0:
         return
     if r.returncode in (2, 3):

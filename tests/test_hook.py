@@ -106,18 +106,10 @@ class TestHook(unittest.TestCase):
                         self.assertNotIn("그냥 답하세요", text)
                         self.assertIn("/x.html", text)
 
-    def test_new_session_question_hides_a_verdict_that_is_only_vague(self):
+    def test_model_warning_survives_a_vague_verdict(self):
         for lang, clear in zip(("ko", "en", "ja"), T.CLEAR_MARKS):
-            text = self.verdict(3, "요청 모호", clear, lang, session=f"V{lang}")
-            self.assertIn("이전 목표", text)
-            self.assertIn("판정은 보여 주지 말고", text)
-            self.assertIn("되돌리기 어려운 작업은", text)
             warning = f"{(T.TEXT['모델 경고'][('en', 'ja').index(lang)] if lang != 'ko' else '모델 경고')}: jev-9"
-            self.assertNotIn(warning, text)
-            for session in (f"M{lang}", ""):  # 첫 요청이든 아니든 모델 경고는 남는다
-                self.assertIn(warning, self.verdict(3, "요청 모호", clear, lang, extra=f"   {warning}\n", session=session))
-            self.assertNotIn("/x.html", text)
-            self.assertIn("/x.html", self.verdict(3, "범위 확장", "?", lang, session=f"W{lang}"))
+            self.assertIn(warning, self.verdict(3, "요청 모호", clear, lang, extra=f"   {warning}\n"))
 
     def test_automated_messages_are_not_sent(self):
         for p in ('<agent-message from="a1"> 로그인 기능 구현 완료 보고', "<task-notification> 작업이 끝났습니다",
@@ -142,39 +134,80 @@ class TestHook(unittest.TestCase):
                            env={**os.environ, "HOME": str(self.dir), "COMPASS_HOOK": "on"})
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else ""
 
-    def test_new_session_asks_about_the_old_goal_once(self):
-        for code in (0, 2):
-            (self.dir / "estc.py").write_text(f"import sys\nprint('STUB')\nsys.exit({code})\n")
-            first, second = (self.raw(NORMAL[0], self.goal, f"S{code}") for _ in range(2))
-            self.assertIn("이전 목표: x\n", first)
-            self.assertEqual("STUB" in first, code == 2)  # 맞지 않으면 판정도 같은 질문에 담는다
-            self.assertNotIn("이전 목표", second)
-            self.assertEqual("STUB" in second, code == 2)
-        self.assertIn("이전 목표", self.raw(NORMAL[0], self.goal, "다른 세션"))
+    def save(self, folder, goal, session=""):
+        path = folder / ".compass" / (f"sessions/{session}" if session else "") / "session.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"true_north": goal}), encoding="utf-8")
+
+    def test_new_session_is_not_judged_by_the_old_goal(self):
+        first, second = (self.raw(NORMAL[0], self.goal) for _ in range(2))
+        self.assertIn("이전 목표: x\n", first)
+        self.assertNotIn("STUB", first)
+        self.assertIn(f"--project {self.goal.resolve()} --session S intent --continue folder@", first)
+        self.assertEqual(second, "")  # 사용자가 목표를 원치 않으면 다시 묻지 않는다
+        self.assertIn("이전 목표", self.raw(NORMAL[0], self.goal, "S9"))
+
+    def test_most_recent_goal_is_offered_by_its_session(self):
+        self.save(self.goal, "더 최근 목표", "old-1")
+        os.utime(self.goal / ".compass" / "session.json", (1, 1))
+        text = self.raw(NORMAL[0], self.goal)
+        self.assertIn("이전 목표: 더 최근 목표\n", text)
+        self.assertIn("--continue old-1@", text)
+
+    def test_odd_session_folders_never_reach_the_command(self):
+        for name in ("x;touch PWNED", "$(id)", "-x"):
+            self.save(self.goal, "나쁜 목표", name)
+        text = self.raw(NORMAL[0], self.goal)
+        self.assertIn("이전 목표: x\n", text)
+        self.assertNotIn("PWNED", text)
+
+    def test_first_request_note_names_the_language(self):
+        (self.dir / "estc.py").write_text("raise SystemExit('불렸다')")
+        text = self.raw("Please add a filter to the login screen", self.goal)
+        self.assertIn("언어:", text)
+
+    def test_session_reminded_by_the_old_version_is_asked_once_more(self):
+        state = self.dir / ".cache" / "estc-hook" / "reminded.json"
+        state.parent.mkdir(parents=True)
+        state.write_text('["S", "S:goal"]')
+        self.assertIn("이전 목표", self.raw(NORMAL[0], self.goal))
+
+    def test_session_goal_is_judged_without_asking(self):
+        (self.dir / "estc.py").write_text("import sys\nprint('STUB', sys.argv[1:])\nsys.exit(2)\n")
+        self.save(self.goal, "내 목표", "S")
+        text = self.raw(NORMAL[0], self.goal)
+        self.assertIn("'--session', 'S', 'gate'", text)
+        self.assertNotIn("이전 목표", text)
+
+    def test_multi_scope_requires_a_goal_every_time(self):
+        for _ in range(2):
+            text = self.raw(MULTI[0], self.goal)
+            self.assertIn("Git 작업 예외가 적용되지 않습니다", text)
+            self.assertIn("이전 목표: x\n", text)
+            self.assertNotIn("STUB", text)
 
     def test_skipped_prompts_do_not_use_up_the_question(self):
         self.assertEqual([self.raw(p, self.goal) for p in ("안녕", "/help 도움말을 보여 주세요", GIT_ONLY[0])], ["", "", ""])
         self.assertIn("이전 목표", self.raw(NORMAL[0], self.goal))
 
-    def test_goal_set_in_this_session_is_not_asked_about(self):
-        for i, p in enumerate(("/compass:goal 온보딩을 새로 만든다", "<command-message>compass:goal</command-message> 온보딩을 새로 만든다")):
-            self.assertEqual(self.raw(p, self.goal, f"C{i}"), "")
-            self.assertNotIn("이전 목표", self.raw(NORMAL[0], self.goal, f"C{i}"))
-        self.assertIn("아직 없습니다", self.raw(NORMAL[0], self.no_goal, "N"))  # 안내를 받고 이 세션에서 등록한 목표
-        self.assertNotIn("이전 목표", self.raw(NORMAL[0], self.goal, "N"))
+    def test_setting_a_goal_is_not_checked(self):
+        for p in ("/compass:goal 온보딩을 새로 만든다", "<command-message>compass:goal</command-message> 온보딩을 새로 만든다"):
+            for session in ("S", ""):
+                self.assertEqual(self.raw(p, self.goal, session), "")
+        self.assertIn("이전 목표", self.raw(NORMAL[0], self.goal))  # 등록하지 않았으면 물어볼 기회가 남아 있다
 
     def test_subfolder_uses_the_nearest_parent_goal(self):
         (self.dir / "estc.py").write_text("import sys\nprint('STUB', sys.argv[2])\nsys.exit(2)\n")
         sub = self.goal / "repo" / "src"
         sub.mkdir(parents=True)
-        (self.goal / "repo" / ".compass").mkdir()
-        (self.goal / "repo" / ".compass" / "session.json").write_text('{"true_north": null}')  # 목표가 비면 더 위를 본다
+        self.save(self.goal / "repo", None)  # 목표가 비면 더 위를 본다
         text = self.raw(NORMAL[0], sub)
-        self.assertIn(f"STUB {self.goal.resolve()}\n", text)
         self.assertIn("상위 폴더", text)
-        self.assertIn(f"--project {self.goal.resolve()} intent", text)  # 새 목표도 원래 목표가 있던 곳에 등록한다
-        (self.goal / "repo" / ".compass" / "session.json").write_text('{"true_north": "y"}')
-        self.assertIn("이전 목표: y\n", self.raw(NORMAL[0], sub, "S2"))
+        self.assertIn(f"--project {self.goal.resolve()} ", text)  # 새 목표도 이전 목표가 있던 곳에 등록한다
+        self.save(self.goal, "내 목표", "S")
+        self.save(self.goal / "repo", "다른 세션 목표", "T")  # 가까워도 다른 세션의 목표로는 판정하지 않는다
+        self.assertIn(f"STUB {self.goal.resolve()}\n", self.raw(NORMAL[0], sub))
+        self.assertIn("이전 목표 (상위 폴더", self.raw(NORMAL[0], sub, "S2"))
 
     def test_goal_in_home_does_not_apply_below(self):
         (self.dir / ".compass").mkdir()

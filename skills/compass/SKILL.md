@@ -11,7 +11,7 @@ description: 세션 최초 목표(True North)를 등록하고, 이어지는 요�
 python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/compass/scripts/estc.py" [--project <프로젝트>] <명령>
 ```
 
-`--project` 기본값은 현재 폴더, 목표가 없으면 [상위 폴더](references/context.md)다. 목표, 이력, 라벨, 설정은 `<프로젝트>/.compass/`에 저장된다.
+`--project` 기본값은 현재 폴더, 목표가 없으면 [상위 폴더](references/context.md)다. `<프로젝트>/.compass/`에 저장하며 목표와 이력은 세션마다 따로다.
 
 ## 언제 무엇을 호출하나
 
@@ -19,9 +19,10 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/compass/scripts/estc.py" [--project <�
 |---|---|
 | 세션 시작, 또는 사용자가 목표를 말함(goal) | `estc.py intent "<목표 한 문장>" --image` (사용자 표현 그대로, 고쳐 쓰지 않는다) |
 | 사용자가 방향 검증을 요청함(check) | `estc.py gate --prompt "<요청 원문>" --image` |
+| 이전 목표를 이어감 | `status`가 보여 준 `--continue` 명령 |
 | 상태 확인(status) | `estc.py status` |
-| 처음 쓸 때, 문제가 생길 때 | `estc.py setup`, `estc.py doctor` |
-| 사용자가 기준값이나 판정 모델 변경을 요청함 | `estc.py config …` → [judgement](references/judgement.md), [judge](references/judge.md) |
+| 첫 사용, 문제 발생 | `estc.py setup`, `estc.py doctor` |
+| 기준값·판정 모델 변경을 요청함 | `estc.py config …` → [judgement](references/judgement.md), [judge](references/judge.md) |
 | 사용자가 판정이 맞았다/틀렸다고 말함 | `estc.py label ok\|wrong` → [label](references/label.md) |
 | 맥락 소스·작업 정리, 첫 사용 | `estc.py source …` → [context](references/context.md) |
 
@@ -46,7 +47,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/compass/scripts/estc.py" [--project <�
 
 ## 자동 검증 (기본 꺼짐)
 
-플러그인 설정 `auto_check`를 켜면 훅이 요청마다 `gate`를 부른다. 요청마다 Claude 사용량을 쓰거나 외부 Jev API로 전송하므로 **사용자가 켜 달라고 할 때만** 켜는 방법을 안내한다. PASS는 조용히 통과하고, DRIFT·CLARIFY·비활성만 `[Compass 자동 검증]`으로 주입된다. 모호하기만 하면 주입된 지침대로 진행하거나 답한다. 목표가 없으면 세션당 한 번 `[Compass 자동]` 안내가 나오며, **사용자가 확인한 문장만** 등록한다. `/` 명령, 12자 미만 요청, Git 예외, 자동 메시지는 건너뛴다.
+플러그인 설정 `auto_check`를 켜면 훅이 요청마다 `gate`를 부른다. Claude 사용량을 쓰거나 외부 Jev API로 전송하므로 **사용자가 켜 달라고 할 때만** 켜는 방법을 안내한다. PASS는 조용히 통과하고, DRIFT·CLARIFY·비활성만 `[Compass 자동 검증]`으로 주입된다. 모호하기만 하면 주입된 지침을 따른다. 세션에 목표가 없으면 판정 없이 한 번 `[Compass 자동]` 안내가 나오며, **사용자가 확인한 문장만** 등록한다. `/` 명령, 12자 미만 요청, Git 예외, 자동 메시지는 건너뛴다.
 
 ## 카드
 

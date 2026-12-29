@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compass Stop 훅(async): 작업이 끝나면 Haiku가 결과를 몇 줄로 정리해 `.compass/work.json`에 둔다.
+"""Compass Stop 훅(async): 작업이 끝나면 Haiku가 결과를 몇 줄로 정리해 이 세션 폴더의 `work.json`에 둔다.
 
 다음 요청 때 `estc.py gate`가 이 정리를 붙여 한 번에 판정한다. 뒤에서 돌므로 사용자를 기다리게 하지 않는다.
 작업이 끝날 때마다 Claude 사용량을 쓰므로 플러그인 설정 work_summary를 켠 경우에만 동작한다.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I에서는 스크립트 폴더가 빠진다
-from estc_names import HOOKS_OFF, env, state_dir  # noqa: E402
+from estc_names import HOOKS_OFF, env, find_root, goal_dir, read_goal, valid_session  # noqa: E402
 from estc_text import t  # noqa: E402
 
 MODEL = env("COMPASS_SUMMARY_MODEL") or "haiku"
@@ -123,7 +123,7 @@ def tidy(text):
 
 def note_failure(estc, project, cause):
     """뒤에서 조용히 실패하지 않게 이유를 남긴다. `estc.py status`가 보여 준다."""
-    estc.write_private_json(state_dir(project) / "work_error.json",
+    estc.write_private_json(goal_dir(project, estc.SESSION) / "work_error.json",
                             {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "cause": estc.mask_secrets(cause)[0]})
 
 
@@ -133,20 +133,20 @@ def main():
     data = json.load(sys.stdin)
     started = time.time()
     hook = load("estc_hook")
-    project = hook.find_root(data.get("cwd") or os.getcwd())
+    session = valid_session(data.get("session_id"))
+    project = find_root(data.get("cwd") or os.getcwd(), session)
     result = (data.get("last_assistant_message") or "").strip()
-    if not result or not (state_dir(project) / "session.json").is_file():
+    goal = read_goal(goal_dir(project, session))
+    if not result or not goal:
         return
     estc = load("estc")
-    goal = estc.load_session(project).get("true_north")
-    if not goal:
-        return
+    estc.SESSION = session
     request, worked = last_turn(data.get("transcript_path"), hook.AUTOMATED)
     if RUDDER.match(request) or (not worked and len(result) < MIN_TALK):
         return
     clean = lambda text, n: estc.mask_secrets(text)[0][:n]
     old = estc.load_work(project, goal)
-    failed = state_dir(project) / "work_error.json"
+    failed = goal_dir(project, session) / "work_error.json"
     try:
         text = summarize({"session_goal": goal, "previous_summary": old.get("summary", ""),
                           "project_docs": clean(project_docs(project), 4000),
@@ -158,7 +158,7 @@ def main():
         return note_failure(estc, project, f"{type(e).__name__}: {str(e)[:200]}")
     failed.unlink(missing_ok=True)
     # 정리하는 동안 목표가 바뀌었거나 더 늦게 끝난 작업이 먼저 저장했으면 덮어쓰지 않는다
-    if estc.load_session(project).get("true_north") == goal and estc.load_work(project, goal).get("started", 0) < started:
+    if read_goal(goal_dir(project, session)) == goal and estc.load_work(project, goal).get("started", 0) < started:
         estc.write_private_json(estc.work_path(project), {
             "goal": goal, "started": started, "saved": time.strftime("%Y-%m-%dT%H:%M:%S"), "summary": clean(text, 800)})
 

@@ -30,18 +30,18 @@ class TestStop(unittest.TestCase):
                        f"print(json.dumps({{'result': {text!r}, 'is_error': {bool(code)}}}))\nsys.exit({code})\n", encoding="utf-8")
         exe.chmod(0o755)
 
-    def run_stop(self, request="가입 화면을 고쳐줘", tools=(EDIT,), answer="고쳤습니다", **env):
+    def run_stop(self, request="가입 화면을 고쳐줘", tools=(EDIT,), answer="고쳤습니다", session="", **env):
         log = self.dir / "t.jsonl"
         log.write_text("\n".join(json.dumps(x) for x in (
             {"type": "user", "message": {"content": request}},
             {"type": "assistant", "message": {"content": list(tools) or [{"type": "text", "text": answer}]}})), encoding="utf-8")
         base = {k: v for k, v in os.environ.items() if not k.startswith(("COMPASS_", "ESTC_", "CLAUDE_"))}
         r = subprocess.run([sys.executable, "-I", str(STOP)], capture_output=True, text=True,
-                           input=json.dumps({"cwd": str(self.project), "transcript_path": str(log), "last_assistant_message": answer}),
+                           input=json.dumps({"cwd": str(self.project), "transcript_path": str(log), "last_assistant_message": answer, "session_id": session}),
                            env={**base, "HOME": str(self.dir), "PATH": f"{self.dir}:/usr/bin:/bin",
                                 **(env or {"CLAUDE_PLUGIN_OPTION_WORK_SUMMARY": "true"})})
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
-        path = self.project / ".compass" / "work.json"
+        path = self.project / ".compass" / (f"sessions/{session}" if session else "") / "work.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def test_off_by_default(self):
@@ -68,6 +68,18 @@ class TestStop(unittest.TestCase):
         self.project.mkdir()
         self.assertIsNone(self.run_stop())
         self.assertTrue((root / ".compass" / "work.json").exists())
+
+    def test_each_session_keeps_its_own_summary(self):
+        self.assertIsNone(self.run_stop(session="a"))  # 다른 세션의 목표로 정리하지 않는다
+        self.assertFalse((self.dir / "sent").exists())
+        folder = self.project / ".compass" / "sessions" / "a"
+        folder.mkdir(parents=True)
+        (folder / "session.json").write_text(json.dumps({"true_north": "목표 가"}), encoding="utf-8")
+        self.assertEqual(self.run_stop(session="a")["goal"], "목표 가")
+        self.assertFalse((self.project / ".compass" / "work.json").exists())
+        self.reply("사용 한도 초과", 1)
+        self.run_stop(session="a")
+        self.assertTrue((folder / "work_error.json").exists())
 
     def test_small_talk_is_skipped(self):
         self.assertIsNone(self.run_stop("이건 왜 그래?", tools=()))

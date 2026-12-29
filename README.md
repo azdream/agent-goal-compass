@@ -40,7 +40,7 @@ Here the goal is "Build onboarding for our to-do app that gets new users to a fi
 - **With a key**, each check sends your goal, the full request and work context to `api.typesafe.ai`. Context means the previous requests, a digest of `script.md`, and the last work summary if you turned that on.
 - By default, Compass checks only when you run `/compass:check`. Automatic checking is off.
 - Secrets in known formats are masked as `***`, but masking isn't perfect. Don't check requests that contain sensitive information.
-- Your goal and history are stored locally in the project's `.compass/` folder.
+- Your goal and history are stored locally, per session, in the project's `.compass/` folder.
 
 ## Install
 
@@ -58,7 +58,7 @@ If the `/compass:` commands don't appear, run `/reload-plugins`.
 
 ### 2. Set a goal
 
-In the project you're working on, run this with your own goal in place of the example. Each project keeps its own goal, which also applies in its subfolders. Run the command again to change it.
+In the project you're working on, run this with your own goal in place of the example. Each session keeps its own goal, which also applies in subfolders. Run the command again to change it. A new session starts without a goal, and so does `/clear`. To carry on with an earlier one, tell Claude "Continue my previous Compass goal".
 
 **Name what you're building.** A goal that says "onboarding for our to-do app" can filter out unrelated requests better than one that only says "onboarding" ([why](#accuracy-and-limits)).
 
@@ -168,15 +168,15 @@ The values are `ko`, `en` and `ja`. Detailed output from `config`, `label` and `
 When a task ends, Claude Haiku writes a few lines in the background about what was done, and the next check takes them into account. This helps Compass recognize follow-up work when a request names a file or screen that the goal alone doesn't explain. Requests with no clear target, such as "keep going with that", still get a question. Each request is still judged once, so you don't wait longer.
 
 - **Off by default.** Turn on `work_summary` in the [plugin settings](#turn-settings-on-or-off). Each finished task uses a little of your Claude usage.
-- Haiku reads the last request and reply plus the beginning of your README and planning documents. The result is saved to `.compass/work.json`, and `/compass:status` shows it.
+- Haiku reads the last request and reply plus the beginning of your README and planning documents. The result is saved per session in `.compass/`, and `/compass:status` shows it.
 - A request sent right after a task ends may not have the summary yet. Runs that exit as soon as they answer, such as `claude -p`, don't produce one.
 - Effect: we took 3 requests that used internal names and made sense only with context, and had Claude Haiku judge each 5 times. Passes rose from 9 of 15 to 14 of 15. Unrelated requests still failed all 25 times with a summary attached. This is a small sample we made ourselves, in Korean.
 
 ### Automatic checking
 
-With `auto_check` on in the [plugin settings](#turn-settings-on-or-off), Compass checks every request in projects that have a goal. On the first request of a new session, it shows the previous goal and asks once whether to keep it. It doesn't stop comments or questions just for being unclear. When the Jev scores meet the thresholds, an unclear task also goes ahead if the conversation makes it clear. With Claude as the judge, each request waits a few seconds, and longer with stronger models. Commits, pushes, PR/MR work, and branch or worktree cleanup in the current workspace are skipped, as are terminal commands you run yourself. Changes across several projects need a goal even if they're only Git work. The environment variable `COMPASS_HOOK=on|off` overrides the setting.
+With `auto_check` on in the [plugin settings](#turn-settings-on-or-off), Compass checks every request in sessions that have a goal. It doesn't judge the first request of a new session by an old goal. Instead it suggests a new goal and, if there is a previous one, asks once whether to continue it. A session without a goal isn't checked, and neither are runs with nobody to answer, such as `claude -p`. It doesn't stop comments or questions just for being unclear. When the Jev scores meet the thresholds, an unclear task also goes ahead if the conversation makes it clear. With Claude as the judge, each request waits a few seconds, and longer with stronger models. Commits, pushes, PR/MR work, and branch or worktree cleanup in the current workspace are skipped, as are terminal commands you run yourself. Changes across several projects need a goal even if they're only Git work. The environment variable `COMPASS_HOOK=on|off` overrides the setting.
 
-In a subfolder, Compass uses the goal of the nearest parent folder that has one. Running `/compass:goal` there sets a goal for that subfolder only and leaves the parent's goal alone. A goal set in your home folder doesn't apply to the folders below it.
+In a subfolder, Compass uses this session's goal from the nearest parent folder that has one. Running `/compass:goal` there sets a goal for that subfolder only and leaves the parent's goal alone. A goal set in your home folder doesn't apply to the folders below it.
 
 ## Accuracy and limits
 

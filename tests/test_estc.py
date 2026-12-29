@@ -42,6 +42,7 @@ class Base(unittest.TestCase):
         self.shared.start()
         self.claude = mock.patch.object(estc, "find_claude", return_value=None)  # 실제 claude를 부르지 않는다
         self.claude.start()
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # 테스트를 돌리는 세션의 ID가 섞이지 않게 한다
         for k in ("COMPASS_JUDGE", "COMPASS_CLAUDE_MODEL", "COMPASS_KEY_FILE", "COMPASS_DIRECTION_MIN", "COMPASS_SCORE_MIN", "JEV_MODEL"):
             os.environ.pop(k, None)
             os.environ.pop(k.replace("COMPASS_", "ESTC_"), None)
@@ -444,7 +445,7 @@ class TestParentGoal(Base):
         hook = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hook)
         for d in (self.root, self.sub, self.root.parent):
-            self.assertEqual(hook.find_root(d), estc.find_root(d))
+            self.assertEqual(hook.find_root(d, ""), estc.find_root(d))
 
 
 class TestDoctor(Base):
@@ -1228,6 +1229,148 @@ class TestLabel(Base):
         with self.stub((200, answers(0.9, 3.8, "ambiguous"))):
             code, _ = self.run_cli("gate", "--prompt", "같은 요청")
         self.assertEqual(code, 3)  # 라벨은 판정에 영향 없음, 기준 변경은 사용자가 config로만
+
+
+class TestSessions(Base):
+    """목표는 세션마다 따로다."""
+
+    def run_as(self, session, *argv, project=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = estc.main(["--project", str(project or self.project), "--session", session, *argv])
+        return code, out.getvalue()
+
+    def check(self, session, prompt="장면 형식 검증기를 만들어줘", score=(0.9, 3.8, "on_track")):
+        with self.stub((200, answers(*score))):
+            return self.run_as(session, "gate", "--prompt", prompt, "--image")
+
+    def saved(self, session, name="session.json"):
+        return json.loads((self.project / ".compass" / "sessions" / session / name).read_text(encoding="utf-8"))
+
+    def test_two_sessions_do_not_mix(self):
+        self.run_as("a", "intent", "목표 가", "--image")
+        self.run_as("b", "intent", "목표 나", "--image")
+        _, out = self.check("a")
+        self.check("b"); self.check("b")
+        self.assertEqual((self.saved("a")["true_north"], self.saved("b")["true_north"]), ("목표 가", "목표 나"))
+        self.assertEqual((len(self.saved("a")["history"]), len(self.saved("b")["history"])), (1, 2))
+        self.assertIn("sessions/a/rudder.html", out)
+        self.assertIn("목표 가", (self.project / ".compass/sessions/a/rudder.html").read_text(encoding="utf-8"))
+        self.assertFalse((self.project / ".compass" / "session.json").exists())
+
+    def test_files_are_private_and_ignored(self):
+        self.run_as("a", "intent", "목표 가")
+        base = self.project / ".compass"
+        self.assertEqual((base / ".gitignore").read_text(), "# Compass\n*\n")
+        for path, mode in ((base, 0o700), (base / "sessions", 0o700), (base / "sessions/a", 0o700), (base / "sessions/a/session.json", 0o600)):
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), mode, path)
+        self.assertEqual(self.run_cli("source", "add", ".compass/sessions/a/session.json")[0], 1)
+
+    def test_new_session_is_not_judged_by_another_goal(self):
+        self.intent()
+        code, out = self.check("a")
+        self.assertEqual(code, 4)
+        self.assertEqual(self.sent, {})
+        self.assertIn("미설정", out)
+        _, out = self.run_as("a", "status")
+        self.assertRegex(out, "True North +: \\(미설정\\)")
+        self.assertIn(f"{GOAL} (이어가기", out)
+
+    def test_continue_copies_history_and_summary_and_keeps_the_original(self):
+        for old in ("", "a"):
+            with self.subTest(old):
+                new = f"n{old}"
+                self.run_as(old, "intent", GOAL)
+                self.check(old)
+                folder = estc.names.goal_dir(self.project, old)
+                (folder / "work.json").write_text(json.dumps({"goal": GOAL, "summary": "- 된 일: 가"}), encoding="utf-8")
+                before = (folder / "session.json").read_bytes()
+                code, out = self.run_as(new, "intent", "--continue", old or "folder", "--image")
+                self.assertEqual(code, 0, out)
+                self.assertIn(GOAL, out)
+                self.check(new)
+                self.assertEqual([h["n"] for h in self.saved(new)["history"]], [1, 2])
+                self.assertEqual(self.saved(new, "work.json")["summary"], "- 된 일: 가")
+                self.assertEqual((folder / "session.json").read_bytes(), before)
+
+    def shown(self, session):
+        """status가 안내한 이어가기 값."""
+        return re.search(r"--continue (\S+)`", self.run_as(session, "status")[1]).group(1)
+
+    def test_continue_takes_exactly_the_goal_that_was_shown(self):
+        self.run_as("a", "intent", "목표 가")
+        self.run_as("b", "intent", "목표 나")
+        os.utime(self.project / ".compass/sessions/a/session.json", (1, 1))
+        shown = self.shown("n")
+        self.check("a")  # 보여 준 뒤에 다른 세션이 더 최근이 되어도 고른 목표가 온다
+        self.assertEqual(self.run_as("n", "intent", "--continue", shown)[0], 0)
+        self.assertEqual(self.saved("n")["true_north"], "목표 나")
+        shown = self.shown("m")
+        self.run_as(shown.partition("@")[0], "intent", "그사이 바뀐 목표")
+        code, out = self.run_as("m", "intent", "--continue", shown)
+        self.assertEqual(code, 1)
+        self.assertIn("바뀌었습니다", out)
+        self.assertFalse((self.project / ".compass/sessions/m").exists())
+
+    def test_continue_refuses_bad_use(self):
+        self.run_as("a", "intent", "목표 가")
+        for bad in ("없는것", "../a", "zzz", "folder", "x;y"):
+            self.assertEqual(self.run_as("n", "intent", "--continue", bad)[0], 1, bad)
+        self.assertEqual(self.run_as("n", "intent", "새 목표", "--continue", "a")[0], 1)
+        self.assertEqual(self.run_as("n", "intent")[0], 1)
+        self.run_as("n", "intent", "새 목표")
+        self.assertEqual(self.run_as("n", "intent", "--continue", "a")[0], 1)  # 이미 정한 목표를 덮지 않는다
+        self.assertEqual(self.saved("n")["true_north"], "새 목표")
+
+    def test_continue_speaks_the_language_of_the_goal(self):
+        with mock.patch.dict(os.environ, {"COMPASS_LANG": "", "LANG": "ko_KR.UTF-8"}):
+            self.run_as("a", "intent", "Build the onboarding flow")
+            self.assertIn("COURSE SET", self.run_as("n", "intent", "--continue", "a")[1])
+
+    def test_labels_of_two_sessions_do_not_overwrite_each_other(self):
+        for session, label in (("", "ok"), ("a", "wrong"), ("b", "ok")):
+            self.run_as(session, "intent", f"목표 {session}")
+            self.check(session)
+            self.assertEqual(self.run_as(session, "label", label)[0], 0)
+        self.assertEqual({k: r["label"] for k, r in estc.read_labels(self.project).items()}, {1: "ok", ("a", 1): "wrong", ("b", 1): "ok"})
+        self.assertIn("[틀림]", self.run_as("a", "label", "list")[1])
+        self.run_as("c", "intent", "--continue", "a")
+        self.assertIn("[틀림]", self.run_as("c", "label", "list")[1])  # 이어온 판정의 라벨도 그대로 보인다
+        self.run_as("a", "label", "export")
+        cases = json.loads((self.project / ".compass/labels_export.json").read_text(encoding="utf-8"))["cases"]
+        self.assertEqual(len({c["id"] for c in cases}), 3)
+        self.assertEqual({c["true_north"] for c in cases}, {"목표", "목표 a", "목표 b"})
+
+    def test_session_comes_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "e"}):
+            self.intent()
+            self.assertEqual(self.saved("e")["true_north"], GOAL)
+            self.run_as("", "intent", "폴더 목표")  # 빈 값이면 환경변수보다 먼저 폴더 목표를 쓴다
+        self.assertEqual(json.loads((self.project / ".compass/session.json").read_text(encoding="utf-8"))["true_north"], "폴더 목표")
+
+    def test_bad_session_ids_are_refused(self):
+        for bad in ("../x", "a/b", "a b", ".", "_a", "x" * 101):
+            self.assertEqual(self.run_as(bad, "intent", "목표")[0], 1, bad)
+        self.assertFalse((self.project / ".compass").exists())
+
+    def test_subfolder_finds_this_session_and_shares_settings(self):
+        sub = self.project.resolve() / "repo"
+        sub.mkdir()
+        self.run_as("a", "intent", GOAL)
+        self.run_as("b", "intent", "하위의 다른 세션 목표", project=sub)
+        run = lambda *argv: subprocess.run([estc.sys.executable, "-I", str(SCRIPT), *argv], cwd=sub, capture_output=True, text=True,
+                                           env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"}).stdout
+        self.assertIn(GOAL, run("--session", "a", "status"))
+        (sub / ".compass" / "sessions" / "b" / "session.json").unlink()
+        run("--session", "n", "config", "set", "score_min", "0.7")
+        self.assertTrue((self.project / ".compass" / "config.json").exists())  # 목표를 정하기 전에도 같은 폴더의 설정을 쓴다
+        self.run_as("c", "intent", "하위 목표", project=sub)  # 더 가까운 목표가 있어도 고른 세션의 목표를 찾는다
+        out = run("--session", "n", "intent", "--continue", "a")
+        self.assertIn(f"목표 위치: 상위 폴더 {self.project.resolve()}", out)
+        self.assertNotIn("이 폴더에만", out)
+        self.assertEqual(self.saved("n")["true_north"], GOAL)
+        run("--session", "n", "intent", "--continue", "c")  # 이 세션의 목표가 상위 폴더에 있어도 거부한다
+        self.assertFalse((sub / ".compass/sessions/n").exists())
 
 
 class TestSkillDocs(unittest.TestCase):

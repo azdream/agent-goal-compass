@@ -38,6 +38,7 @@ import time
 sys.dont_write_bytecode = True  # 플러그인 폴더에 __pycache__를 남기지 않는다
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # python3 -I에서는 스크립트 폴더가 빠진다
 import estc_text as T  # noqa: E402
+import estc_names as names  # noqa: E402
 from estc_names import HOOKS_OFF, NEW, OLD, env, env_name, prepare, shared_file, state_dir  # noqa: E402
 from estc_text import t  # noqa: E402
 
@@ -243,7 +244,7 @@ def model_warning(model, calibrated=CALIBRATED_MODEL):
 def write_private_json(path: pathlib.Path, data) -> None:
     """0600 원자적 저장. 상위 폴더는 0700, 내부 .gitignore로 커밋에서 제외한다."""
     prepare(path.parent)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # 여러 세션이 함께 써도 서로의 임시 파일을 건드리지 않는다
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -559,8 +560,11 @@ def _detail(text, key) -> str:
 
 # --------------------------------------------------------------------------- 세션 상태
 
+SESSION = ""  # 지금 세션의 ID. 비어 있으면 폴더 목표를 쓴다. main()과 estc_stop.py가 정한다
+
+
 def session_path(project):
-    return state_dir(project) / "session.json"
+    return names.goal_dir(project, SESSION) / "session.json"
 
 
 def load_session(project) -> dict:
@@ -571,21 +575,11 @@ def load_session(project) -> dict:
 
 
 def has_goal(folder) -> bool:
-    try:
-        return bool((load_session(folder).get("true_north") or "").strip())
-    except (OSError, ValueError, AttributeError):
-        return False
+    return bool(names.read_goal(names.goal_dir(folder, SESSION)))
 
 
 def find_root(start):
-    """목표가 등록된 가장 가까운 폴더(자신 포함 상위로). 없으면 start 그대로. 홈 폴더와 최상위의 목표는 하위에 적용하지 않는다."""
-    here, home = pathlib.Path(start).resolve(), pathlib.Path.home().resolve()
-    for d in (here, *here.parents):
-        if d != here and d in (home, pathlib.Path(d.anchor)):
-            break
-        if has_goal(d):
-            return d
-    return here
+    return names.find_root(start, SESSION)
 
 
 def save_session(project, data):
@@ -593,7 +587,7 @@ def save_session(project, data):
 
 
 def work_path(project):
-    return state_dir(project) / "work.json"
+    return names.goal_dir(project, SESSION) / "work.json"
 
 
 def load_work(project, goal) -> dict:
@@ -1067,8 +1061,13 @@ def labels_path(project: pathlib.Path) -> pathlib.Path:
     return state_dir(project) / "labels.jsonl"
 
 
+def label_key(rec):
+    """판정 번호는 세션마다 따로 매기므로 세션과 함께 본다. 세션이 없는 옛 기록은 번호만 쓴다."""
+    return (rec["session"], rec["n"]) if rec.get("session") else rec["n"]
+
+
 def read_labels(project: pathlib.Path) -> dict:
-    """{번호: 기록}. 같은 번호를 다시 라벨하면 마지막이 이긴다. 깨진 줄은 건너뛴다."""
+    """{label_key: 기록}. 같은 판정을 다시 라벨하면 마지막이 이긴다. 깨진 줄은 건너뛴다."""
     latest = {}
     path = labels_path(project)
     if path.is_file():
@@ -1077,8 +1076,8 @@ def read_labels(project: pathlib.Path) -> dict:
                 continue
             try:
                 rec = json.loads(line)
-                latest[rec["n"]] = rec
-            except (ValueError, KeyError, TypeError):
+                latest[label_key(rec)] = rec
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue
     return latest
 
@@ -1141,7 +1140,8 @@ def cmd_label(args, project):
             "direction": m.get("direction"), "alignment": m.get("alignment"), "reason": entry.get("reason"),
             "reason_confidence": entry.get("reason_confidence"), "model": entry.get("model"),
             "thresholds": entry.get("thresholds"), "expect": expected_class(entry["status"], act),
-            "kind": label_kind(entry["status"], act),
+            "kind": label_kind(entry["status"], act), "goal": session.get("true_north"),
+            **({"session": entry["session"]} if entry.get("session") else {}),
         }
         append_label(project, rec)
         total = read_labels(project)
@@ -1157,7 +1157,7 @@ def cmd_label(args, project):
         for h in shown:
             m = h.get("metrics") or {}
             nums = f"방향 {m['direction']:.2f} 부합도 {m['alignment']:.2f}" if m else "-"
-            lab = labels.get(h.get("n"))
+            lab = labels.get(label_key(h)) if h.get("n") is not None else None
             mark = "" if not lab else (" [맞음]" if lab["label"] == "ok" else " [틀림]")
             print(f"  #{h.get('n', '?'):<4} {h['ts']}  {h['status']:<10} {nums}  {short(h['prompt'], 40)}{mark}")
         return 0
@@ -1218,8 +1218,9 @@ def cmd_label(args, project):
 
     if act == "export":
         out = pathlib.Path(args.out) if args.out else state_dir(project) / "labels_export.json"
-        cases = [{"id": f"u{r['n']:03d}", "label": "U", "expect": r["expect"], "prompt": r["prompt"]}
-                 for r in sorted(labels.values(), key=lambda r: r["n"])]
+        cases = [{"id": f"u{r['n']:03d}" + (f"-{r['session']}" if r.get("session") else ""), "label": "U",
+                  "expect": r["expect"], "prompt": r["prompt"], "true_north": r.get("goal")}
+                 for r in sorted(labels.values(), key=lambda r: (r.get("session") or "", r["n"]))]
         data = {"_note": "estc.py label export: 실제 사용에서 라벨된 요청. 요청은 200자까지, 비밀값은 마스킹됨. work_context는 비어 있음.",
                 "true_north": session.get("true_north"), "work_context": "", "cases": cases}
         write_private_json(out, data)
@@ -1261,22 +1262,49 @@ def cmd_setup(args, project):
     return 0
 
 
+def continue_goal(source, project):
+    """이전 목표를 이 세션으로 복사한다. 이력과 작업 정리도 가져오고 원본은 그대로 둔다. (목표, 오류)를 돌려준다."""
+    if has_goal(project):
+        return "", t("이 세션에는 이미 목표가 있습니다. 바꾸려면 `/compass:goal <새 목표>`를 쓰세요.")
+    found = names.split_source(source)
+    old = names.goal_dir(project, found[0]) if found else None
+    goal = names.read_goal(old) if old else ""
+    if not goal:
+        return "", t("이어갈 이전 목표가 없습니다.")
+    if found[1] and found[1] != names.goal_mark(goal):
+        return "", t("보여 준 뒤에 그 목표가 바뀌었습니다. `estc.py status`로 다시 확인하세요.")
+    save_session(project, json.loads((old / "session.json").read_text(encoding="utf-8")))
+    try:
+        write_private_json(work_path(project), json.loads((old / "work.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass  # 작업 정리는 없어도 된다
+    return goal, ""
+
+
 def cmd_intent(args, project):
     goal = " ".join(args.goal).strip()
-    if not goal:
+    if args.source:
+        goal, error = ("", t("새 목표와 --continue는 함께 쓸 수 없습니다.")) if goal else continue_goal(args.source, project)
+        if error:
+            print(error, file=sys.stderr)
+            return 1
+    elif not goal:
         print(t("목표가 비어 있습니다."), file=sys.stderr)
         return 1
-    session = load_session(project)
-    session.update(true_north=goal, created=datetime.datetime.now().isoformat(timespec="seconds"), history=[])
-    save_session(project, session)
+    else:
+        session = load_session(project)
+        session.update(true_north=goal, created=datetime.datetime.now().isoformat(timespec="seconds"), history=[])
+        save_session(project, session)
     print("✨ ─────────── N ─────────── ✨")
     print(t("🧭 True North 등록: {g}", g=goal))
     print(t("✨ ─────── 항로 고정 ─────── ✨"))
-    if args.parent:
+    if args.source and args.parent:
+        print(f"{t('목표 위치')}: {t('상위 폴더 {p}', p=args.parent)}")
+    elif args.parent:
         print(f"{t('안내')}: " + t("상위 폴더({p})의 목표는 그대로 두고 이 폴더에만 등록했습니다. "
               "상위 목표를 바꾸려면 `--project {q}`를 붙여 다시 등록하세요.", p=args.parent, q=shlex.quote(str(args.parent))))
     if args.image:
-        img = state_dir(project) / "goal.svg"
+        img = prepare(names.goal_dir(project, SESSION)) / "goal.svg"
         img.write_text(render_goal_svg(goal), encoding="utf-8")
         img.with_name("goal.html").write_text(render_goal_card(goal), encoding="utf-8")
         print(f"{t('이미지')}: {img}")
@@ -1324,6 +1352,7 @@ def cmd_gate(args, project):
         session["next_id"] = n + 1
         session["history"] = (session.get("history", []) + [{
             "n": n,
+            **({"session": SESSION} if SESSION else {}),
             "ts": datetime.datetime.now().isoformat(timespec="seconds"),
             "prompt": short(prompt, 200),
             "status": result["status"],
@@ -1337,7 +1366,7 @@ def cmd_gate(args, project):
         save_session(project, session)
 
     if args.image:
-        img = prepare(state_dir(project)) / "rudder.svg"
+        img = prepare(names.goal_dir(project, SESSION)) / "rudder.svg"
         img.write_text(render_svg(result, session.get("true_north")), encoding="utf-8")
         card = img.with_name("rudder.html")
         card.write_text(render_check_card(result, session.get("true_north")), encoding="utf-8")
@@ -1378,6 +1407,9 @@ def cmd_status(args, project):
     width = {"ko": 11, "en": 15, "ja": 11}[T.LANG]
     row = lambda name, value: print(f"{t(name) + ' ' * max(1, width - sum(2 if ord(c) > 0x2E80 else 1 for c in t(name)))}: {value}")
     row("True North", session.get("true_north") or t("(미설정)"))
+    previous = None if session.get("true_north") else names.latest_goal(project)
+    if previous:
+        row("이전 목표", t("{g} (이어가기: `estc.py intent --continue {s}`)", g=previous[0], s=previous[1]))
     if args.parent:
         row("목표 위치", t("상위 폴더 {p}", p=args.parent))
     row("키", t("있음 ({s})", s=source) if key else t("없음"))
@@ -1403,7 +1435,7 @@ def cmd_status(args, project):
         head, colon, rest = line.partition(":")
         print(f"   {t(head + colon)}{rest}")
     try:
-        err = json.loads((state_dir(project) / "work_error.json").read_text(encoding="utf-8"))
+        err = json.loads((names.goal_dir(project, SESSION) / "work_error.json").read_text(encoding="utf-8"))
         print("   ⚠ " + t("마지막 정리 실패({at}): {e}", at=err["at"], e=err["cause"]))
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -1616,19 +1648,22 @@ def cmd_source(args, project):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="estc.py", description="Compass")
     ap.add_argument("--project", help="프로젝트 폴더(기본: 현재 폴더. 목표가 없으면 목표가 있는 가까운 상위 폴더)")
+    ap.add_argument("--session", help="세션 ID(기본: CLAUDE_CODE_SESSION_ID). 빈 값이면 세션 대신 폴더 목표를 쓴다")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup")
     p = sub.add_parser("intent")
-    p.add_argument("goal", nargs="+")
-    p.add_argument("--image", action="store_true", help=".compass/goal.svg, goal.html 생성 (움직이는 나침반 카드)")
+    p.add_argument("goal", nargs="*")
+    p.add_argument("--continue", dest="source", metavar="세션",
+                   help="새로 등록하지 않고 이전 목표를 이력과 함께 이 세션으로 이어온다. 값은 status가 보여 준다(세션 ID 또는 folder)")
+    p.add_argument("--image", action="store_true", help="세션 폴더에 goal.svg, goal.html 생성 (움직이는 나침반 카드)")
     p = sub.add_parser("gate")
     p.add_argument("--prompt", required=True, help="사용자 요청 원문 (- 이면 stdin)")
     p.add_argument("--context", help="지금까지 한 작업의 짧은 요약")
     p.add_argument("--context-file", help="작업 요약을 담은 파일")
-    p.add_argument("--no-work", action="store_true", help="지난 작업 정리(.compass/work.json)를 붙이지 않는다")
+    p.add_argument("--no-work", action="store_true", help="지난 작업 정리(세션 폴더의 work.json)를 붙이지 않는다")
     p.add_argument("--context-from", action="append", metavar="파일",
                    help="처리 중인 스크립트(프로젝트 안의 파일). 자동으로 압축해 맥락으로 쓴다. 여러 번 지정 가능")
-    p.add_argument("--image", action="store_true", help=".compass/rudder.svg, rudder.html 생성 (나침반 카드)")
+    p.add_argument("--image", action="store_true", help="세션 폴더에 rudder.svg, rudder.html 생성 (나침반 카드)")
     p.add_argument("--json", action="store_true", help="전체 결과를 JSON으로 출력")
     sub.add_parser("status")
     sub.add_parser("doctor")
@@ -1647,18 +1682,31 @@ def main(argv=None) -> int:
     p.add_argument("--out", help="export 파일 경로")
     p.add_argument("--yes", action="store_true", help="clear 확인")
     args = ap.parse_args(argv)
+    global SESSION
+    SESSION = names.valid_session(args.session if args.session is not None else os.getenv("CLAUDE_CODE_SESSION_ID"))
+    if args.session and not SESSION:
+        print(t("세션 ID 형식이 맞지 않습니다: {s}", s=args.session), file=sys.stderr)
+        return 1
     here = project = pathlib.Path(args.project or os.getcwd()).expanduser().resolve()
     args.parent = None  # 현재 폴더 대신 쓰는(등록할 때는 그대로 두는) 상위 폴더. --project를 주면 그 폴더만 본다
-    if not args.project and not has_goal(here) and find_root(here) != here:
-        args.parent = find_root(here)
-        if args.cmd not in ("intent", "setup"):
+    root = here if args.project or has_goal(here) else find_root(here)
+    adding = args.cmd == "setup" or args.cmd == "intent" and not args.source  # 상위 폴더 대신 현재 폴더에 만드는 명령
+    if not args.project and not has_goal(root) and not adding:  # 이 세션의 목표가 없어도 설정과 라벨은 이전 목표가 있는 폴더의 것을 쓴다
+        root = (names.previous_goal(here) or (root,))[0]
+    if not args.project and getattr(args, "source", None) and not has_goal(root):  # 이어올 목표가 있는 가까운 폴더에 등록한다
+        found = names.split_source(args.source)
+        root = names.find_root(here, found[0]) if found else here
+    if root != here:
+        args.parent = root
+        if not adding:
             project = args.parent
             local = lambda raw: str(here / raw) if raw and (here / raw).is_file() else raw  # 파일은 현재 폴더 기준으로도 찾는다
             if args.cmd == "gate" and args.context_from:
                 args.context_from = [local(raw) for raw in args.context_from]
             elif args.cmd == "source" and args.action != "auto":
                 args.value = local(args.value)
-    goal = " ".join(args.goal) if args.cmd == "intent" else load_session(project)["true_north"] if has_goal(project) else ""
+    source = names.split_source(getattr(args, "source", None) or "")
+    goal = names.read_goal(names.goal_dir(project, source[0])) if source else " ".join(args.goal) if args.cmd == "intent" else load_session(project)["true_north"] if has_goal(project) else ""
     if getattr(args, "prompt", None) == "-":  # 목표가 없으면 요청의 글자로 언어를 고르므로 먼저 읽는다
         args.prompt = sys.stdin.read()
     T.use(project, goal or getattr(args, "prompt", ""), GLOBAL_CONFIG)
