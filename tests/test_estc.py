@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -1326,6 +1327,19 @@ class TestSessions(Base):
         with mock.patch.dict(os.environ, {"COMPASS_LANG": "", "LANG": "ko_KR.UTF-8"}):
             self.run_as("a", "intent", "Build the onboarding flow")
             self.assertIn("COURSE SET", self.run_as("n", "intent", "--continue", "a")[1])
+
+    def test_shown_command_works_from_another_folder(self):
+        project, other = self.project.resolve() / "my app", self.project.resolve() / "other"
+        project.mkdir(); other.mkdir()
+        self.run_as("a", "intent", GOAL, project=project)
+        run = lambda *argv, cwd=other: subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "n", *argv], cwd=cwd, capture_output=True,
+                                                      text=True, env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        self.assertIn("`estc.py intent --continue", run("status", cwd=project).stdout)  # 그 폴더에 있으면 짧게 보여 준다
+        command = re.search(r"`estc\.py (.+)`", run("--project", str(project), "status").stdout).group(1)
+        r = run(*shlex.split(command))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((project / ".compass/sessions/n/session.json").exists())
+        self.assertFalse((other / ".compass").exists())
 
     def test_status_without_a_goal_speaks_the_language_of_the_previous_goal(self):
         for goal, system, word in (("온보딩을 만든다", "en_US.UTF-8", "이전 목표"), ("Build the onboarding flow", "ko_KR.UTF-8", "Previous goal")):

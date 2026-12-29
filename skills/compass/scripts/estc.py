@@ -1409,7 +1409,8 @@ def cmd_status(args, project):
     row("True North", session.get("true_north") or t("(미설정)"))
     previous = None if session.get("true_north") else names.latest_goal(project)
     if previous:
-        row("이전 목표", t("{g} (이어가기: `estc.py intent --continue {s}`)", g=previous[0], s=previous[1]))
+        where = f"--project {shlex.quote(str(project))} " if args.project else ""  # 다른 폴더에서 그대로 실행해도 되게 한다
+        row("이전 목표", t("{g} (이어가기: `estc.py {p}intent --continue {s}`)", g=previous[0], p=where, s=previous[1]))
     if args.parent:
         row("목표 위치", t("상위 폴더 {p}", p=args.parent))
     row("키", t("있음 ({s})", s=source) if key else t("없음"))

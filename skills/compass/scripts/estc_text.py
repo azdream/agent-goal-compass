@@ -106,7 +106,7 @@ TEXT = {
     "설정 오류: {e}": ("Config error: {e}", "設定エラー: {e}"),
     # 목표 등록
     "이전 목표": ("Previous goal", "前の目標"),
-    "{g} (이어가기: `estc.py intent --continue {s}`)": ("{g} (to continue it: `estc.py intent --continue {s}`)", "{g} (続ける場合: `estc.py intent --continue {s}`)"),
+    "{g} (이어가기: `estc.py {p}intent --continue {s}`)": ("{g} (to continue it: `estc.py {p}intent --continue {s}`)", "{g} (続ける場合: `estc.py {p}intent --continue {s}`)"),
     "보여 준 뒤에 그 목표가 바뀌었습니다. `estc.py status`로 다시 확인하세요.":
         ("That goal has changed since it was shown. Check again with `estc.py status`.", "表示した後にその目標が変わりました。`estc.py status` でもう一度確認してください。"),
     "이 세션에는 이미 목표가 있습니다. 바꾸려면 `/compass:goal <새 목표>`를 쓰세요.":
