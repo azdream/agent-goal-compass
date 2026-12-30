@@ -110,6 +110,12 @@ TEXT = {
          "目標ファイルが壊れていて読めません: {p}。`/compass:goal <目標>` で登録し直すと、壊れたファイルは横に残して新しく始めます"),
     "목표 파일을 열 수 없습니다: {p} ({e}). 파일과 폴더의 권한을 확인하세요":
         ("Can't open the goal file: {p} ({e}). Check the file and folder permissions", "目標ファイルを開けません: {p} ({e})。ファイルとフォルダーの権限を確認してください"),
+    "상위 폴더의 목표 파일이 깨져 읽을 수 없습니다: {p}. 고치려면 `estc.py --project {q} intent \"<목표>\"`로 그 폴더에 다시 등록하세요. 깨진 파일은 옆에 보관합니다":
+        ("The goal file in the parent folder is damaged and can't be read: {p}. To repair it, set the goal for that folder again with `estc.py --project {q} intent \"<goal>\"`; the damaged file is kept next to the new one",
+         "上位フォルダーの目標ファイルが壊れていて読めません: {p}。直すには `estc.py --project {q} intent \"<目標>\"` でそのフォルダーに登録し直してください。壊れたファイルは横に残します"),
+    "파일을 읽거나 쓰지 못했습니다: {p} ({e}). 파일과 폴더의 권한, 남은 공간을 확인하세요":
+        ("Couldn't read or write the file: {p} ({e}). Check the file and folder permissions and the free disk space",
+         "ファイルを読み書きできませんでした: {p} ({e})。ファイルとフォルダーの権限、空き容量を確認してください"),
     "깨진 목표 파일을 보관했습니다: {p}. 이전 판정 이력은 이어지지 않습니다.":
         ("Kept the damaged goal file: {p}. The earlier check history doesn't carry over.", "壊れた目標ファイルを残しました: {p}。以前の判定履歴は引き継がれません。"),
     "이전 목표": ("Previous goal", "前の目標"),

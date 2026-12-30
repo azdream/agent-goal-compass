@@ -148,7 +148,11 @@ def latest_goal(project):
     """이 폴더에서 가장 최근에 쓴 목표 (목표, 이어가기 값). 없으면 None. 이어갈지 물을 때만 쓰고 판정에는 쓰지 않는다."""
     base = state_dir(project)
     files = []
-    for path in (base / "session.json", *(base / SESSIONS).glob("*/session.json")):
+    try:
+        sessions = list((base / SESSIONS).glob("*/session.json"))
+    except OSError:  # 열 수 없는 폴더. Python 3.12까지는 glob이 예외를 던진다
+        sessions = []
+    for path in (base / "session.json", *sessions):
         if path.parent != base and not valid_session(path.parent.name):  # 받은 저장소에 든 이상한 폴더 이름을 명령에 넣지 않는다
             continue
         try:

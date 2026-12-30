@@ -20,6 +20,7 @@ Jev 질문 3개
 종료 코드: 0 PASS, 2 DRIFT, 3 CLARIFY, 4 UNVERIFIED, 1 사용 오류
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import html
@@ -162,10 +163,10 @@ def read_config_file(project: pathlib.Path) -> dict:
 
 
 def read_json_config(path: pathlib.Path) -> dict:
-    if not path.is_file():
-        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):  # 권한 때문에 읽지 못한 것은 없는 것으로 보지 않는다
+        return {}
     except ValueError:
         raise ConfigError(t("{p}: JSON 형식 오류. 파일을 고치거나 삭제하세요", p=path))
     if not isinstance(data, dict):
@@ -245,10 +246,17 @@ def write_private_json(path: pathlib.Path, data) -> None:
     """0600 원자적 저장. 상위 폴더는 0700, 내부 .gitignore로 커밋에서 제외한다."""
     prepare(path.parent)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # 여러 세션이 함께 써도 서로의 임시 파일을 건드리지 않는다
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        if isinstance(e, OSError):
+            raise OSError(e.errno, e.strerror, str(path)) from e  # 임시 파일이 아니라 저장하려던 파일을 알린다
+        raise
 
 
 def _first_value(text: str) -> str:
@@ -1293,6 +1301,12 @@ def continue_goal(source, project):
     old = names.goal_dir(project, found[0]) if found else None
     goal = names.read_goal(old) if old else ""
     if not goal:
+        try:
+            names.read_session(old) if old else None
+        except names.Unreadable as e:  # 없는 것이 아니라 읽지 못한 것이다
+            return "", t("목표 파일을 열 수 없습니다: {p} ({e}). 파일과 폴더의 권한을 확인하세요", p=old / "session.json", e=e)
+        except ValueError:
+            pass
         return "", t("이어갈 이전 목표가 없습니다.")
     if found[1] and found[1] != names.goal_mark(goal):
         return "", t("보여 준 뒤에 그 목표가 바뀌었습니다. `estc.py status`로 다시 확인하세요.")
@@ -1548,12 +1562,13 @@ def cmd_config(args, project):
         data = read_json_config(path)
         if args.action == "set":
             data[args.key] = parse_judge(args.key, args.value, "값")
-            print(f"저장: {args.key} = {args.value} ({path})")
+            done = f"저장: {args.key} = {args.value} ({path})"
         else:
             data.pop(args.key, None)
-            print(f"설정 지움: {args.key} ({path})")
+            done = f"설정 지움: {args.key} ({path})"
         path.parent.parent.mkdir(parents=True, exist_ok=True)
         write_private_json(path, data)
+        print(done)
         if env(JUDGE_KEYS[args.key]):
             print(f"⚠ 환경변수 {env_name(JUDGE_KEYS[args.key])}가 설정되어 있어 이 값보다 우선합니다.")
         _print_thresholds(project)
@@ -1746,6 +1761,9 @@ def main(argv=None) -> int:
             try:
                 load_session(damaged)
             except ConfigError as e:
+                if args.cmd == "intent" and repair and damaged != here:  # 이 폴더에 목표가 생기면 `/compass:goal`은 상위 폴더의 것을 고치지 못한다
+                    e = t("상위 폴더의 목표 파일이 깨져 읽을 수 없습니다: {p}. 고치려면 `estc.py --project {q} intent \"<목표>\"`로 그 폴더에 다시 등록하세요. 깨진 파일은 옆에 보관합니다",
+                          p=session_path(damaged), q=shlex.quote(str(damaged)))
                 print(f"❌ {e}", file=sys.stderr)
                 if args.cmd == "doctor":
                     return 1
@@ -1754,6 +1772,11 @@ def main(argv=None) -> int:
     except ConfigError as e:
         # 잘못된 설정은 기본값으로 덮지 않고 중단한다. Compass가 조용히 다른 기준으로 도는 것을 막는다.
         print(t("설정 오류: {e}", e=e), file=sys.stderr)
+        return 1
+    except BrokenPipeError:  # 출력을 받던 쪽이 닫힌 것이라 파일 문제가 아니다
+        raise
+    except OSError as e:
+        print("❌ " + t("파일을 읽거나 쓰지 못했습니다: {p} ({e}). 파일과 폴더의 권한, 남은 공간을 확인하세요", p=e.filename or state_dir(project), e=e.strerror or e), file=sys.stderr)
         return 1
 
 

@@ -1442,7 +1442,92 @@ class TestSessions(Base):
         r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "a", "intent", "--continue", "b"], cwd=sub, capture_output=True, text=True,
                            env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("목표 파일이 깨져", r.stderr)
+        self.assertIn("상위 폴더의 목표 파일이 깨져", r.stderr)
+        self.assertNotIn("/compass:goal", r.stderr)  # 하위 폴더에 목표가 생겨 그 명령으로는 상위 목표를 고칠 수 없다
+        shown = shlex.split(re.search(r"`estc\.py (.+?)`", r.stderr).group(1))
+        r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "a", *shown], cwd=sub, capture_output=True, text=True,
+                           env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.saved("a")["true_north"], "<목표>")
+        self.assertEqual(len(list((self.project / ".compass/sessions/a").glob("*.broken-*"))), 1)
+
+    def test_continuing_from_above_says_how_to_repair_this_folder(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        self.run_as("b", "intent", GOAL)
+        self.run_as("a", "intent", "하위 목표", project=sub)
+        (sub / ".compass/sessions/a/session.json").write_text("{")
+        r = subprocess.run([estc.sys.executable, "-I", str(SCRIPT), "--session", "a", "intent", "--continue", "b"], cwd=sub, capture_output=True, text=True,
+                           env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+        self.assertIn("/compass:goal", r.stderr)
+        self.assertNotIn("상위 폴더의 목표 파일", r.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
+    def test_folder_without_write_permission_is_reported(self):
+        self.run_as("a", "intent", GOAL)
+        state = self.project / ".compass"
+        folders = (state / "sessions/a", state)
+        before = (folders[0] / "session.json").read_bytes()
+        for f in folders:
+            f.chmod(0o500)
+        try:
+            for argv in (("intent", "새 목표"), ("config", "set", "lang", "ko"), ("config", "set", "score_min", "0.5"), ("source", "auto", "on")):
+                code, out = self.run_as("a", *argv)
+                self.assertEqual(code, 1, argv)
+                self.assertIn("파일을 읽거나 쓰지 못했습니다", out)
+                self.assertIn("권한", out)
+                self.assertNotIn(".tmp", out)
+                self.assertNotIn("저장:", out)  # 저장하지 못했는데 저장했다고 하지 않는다
+                self.assertNotIn("등록:", out)
+            code, out = self.check("a")
+            self.assertEqual(code, 1)
+            self.assertIn("파일을 읽거나 쓰지 못했습니다", out)
+            self.assertEqual(self.run_as("a", "status")[0], 0)  # 읽기만 하는 명령은 그대로 된다
+        finally:
+            for f in reversed(folders):
+                f.chmod(0o700)
+        self.assertEqual((folders[0] / "session.json").read_bytes(), before)
+        locked = self.project / "locked"
+        locked.mkdir(mode=0o500)
+        for argv in (("setup",), ("intent", "새 목표")):
+            code, out = self.run_as("a", *argv, project=locked)
+            self.assertEqual(code, 1)
+            self.assertIn("파일을 읽거나 쓰지 못했습니다", out)
+
+    @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
+    def test_state_folder_that_cannot_be_opened_is_reported(self):
+        self.run_as("a", "intent", GOAL)
+        state = self.project / ".compass"
+        pythons = [p for p in dict.fromkeys((estc.sys.executable, "/usr/bin/python3")) if os.path.exists(p)]  # 옛 Python은 열 수 없는 폴더에서 다르게 동작한다
+        try:
+            for mode in (0o400, 0):
+                state.chmod(mode)
+                for python in pythons:
+                    for argv in (("setup",), ("config", "set", "lang", "ko"), ("config", "reset"), ("source", "auto", "on"), ("label", "ok"),
+                                 ("gate", "--prompt", "장면 형식 검증기를 만들어줘"), ("status",), ("doctor",), ("intent", "새 목표"), ("intent", "--continue", "b")):
+                        r = subprocess.run([python, "-I", str(SCRIPT), "--project", str(self.project), "--session", "a", *argv], capture_output=True, text=True,
+                                           env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+                        self.assertNotIn("Traceback", r.stderr, (oct(mode), python, argv))
+                        self.assertEqual(r.returncode, 1, (oct(mode), python, argv))
+                        self.assertIn("Permission denied", r.stderr, (oct(mode), python, argv))
+        finally:
+            state.chmod(0o700)
+        self.assertEqual(self.saved("a")["true_north"], GOAL)
+
+    def test_error_without_a_file_name_is_reported(self):
+        with mock.patch.object(estc, "cmd_setup", side_effect=OSError(28, "No space left on device")):
+            code, out = self.run_as("a", "setup")
+        self.assertEqual(code, 1)
+        self.assertIn(".compass (No space left on device)", out)
+
+    def test_failed_save_leaves_no_temporary_file(self):
+        self.run_as("a", "intent", GOAL)
+        with mock.patch.object(estc.os, "replace", side_effect=OSError(28, "No space left on device")):
+            code, out = self.run_as("a", "intent", "새 목표")
+        self.assertEqual(code, 1)
+        self.assertIn("No space left on device", out)
+        self.assertEqual(self.saved("a")["true_north"], GOAL)
+        self.assertEqual(list((self.project / ".compass/sessions/a").glob("*.tmp")), [])
 
     @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
     def test_folder_that_cannot_be_opened_is_not_damaged(self):
