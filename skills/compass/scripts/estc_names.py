@@ -3,6 +3,7 @@
 옛 폴더와 파일을 옮기거나 지우지 않는다. 한 프로젝트는 늘 폴더 하나만 쓴다(기록이 두 곳으로 나뉘지 않게).
 목표는 세션마다 `sessions/<세션 ID>/`에 둔다. 세션 ID를 모르면 0.7까지처럼 폴더 바로 아래의 목표(폴더 목표)를 쓴다.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -31,7 +32,7 @@ def env(name):
 def state_dir(project):
     """이미 쓰던 새 폴더 > 이미 있는 옛 폴더 > 새 폴더. 한번 새 폴더를 쓰면, 열려 있던 옛 버전이 .estc를 만들어도 바꾸지 않는다."""
     new, old = Path(project) / NEW, Path(project) / OLD
-    return old if old.is_dir() and not _ours(new) else new
+    return old if os.path.isdir(old) and not _ours(new) else new
 
 
 def _ours(folder):
@@ -183,12 +184,22 @@ def prepare(folder):
         folder.mkdir(mode=0o700, exist_ok=True)
         return folder
     folder.mkdir(mode=0o700, exist_ok=True)
-    if not (folder / ".gitignore").exists():
-        (folder / ".gitignore").write_text(IGNORE, encoding="utf-8")
+    ignore = folder / ".gitignore"
+    try:
+        empty = ignore.stat().st_size == 0  # 전에 쓰다가 실패해 비어 있는 파일도 다시 채운다
+    except FileNotFoundError:
+        empty = True
+    if empty:
+        try:
+            ignore.write_text(IGNORE, encoding="utf-8")
+        except OSError:  # 디스크가 가득 찬 경우 등. 쓰다 만 파일이 남으면 상태 폴더가 커밋에 섞인다
+            with contextlib.suppress(OSError):
+                ignore.unlink()
+            raise
     return folder
 
 
 def shared_file(name):
     """모든 프로젝트가 함께 쓰는 파일(key, config.json). 새 위치에 없고 옛 위치에 있으면 옛 파일."""
     new, old = (Path.home() / ".config" / d / name for d in ("compass", "estc"))
-    return old if old.is_file() and not new.is_file() else new
+    return old if os.path.isfile(old) and not os.path.isfile(new) else new  # Path.is_file은 Python 3.12까지 열 수 없는 폴더에서 예외를 던진다

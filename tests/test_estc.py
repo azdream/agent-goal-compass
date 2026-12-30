@@ -1514,6 +1514,42 @@ class TestSessions(Base):
             state.chmod(0o700)
         self.assertEqual(self.saved("a")["true_north"], GOAL)
 
+    @unittest.skipIf(os.geteuid() == 0, "root는 권한을 무시한다")
+    def test_home_config_that_cannot_be_opened_is_reported(self):
+        config = self.project / "home2/.config"
+        config.mkdir(parents=True)
+        pythons = [p for p in dict.fromkeys((estc.sys.executable, "/usr/bin/python3")) if os.path.exists(p)]
+        config.chmod(0)
+        try:
+            for python in pythons:
+                for argv in (("status",), ("config", "set", "lang", "ko", "--global"), ("gate", "--prompt", "장면 형식 검증기를 만들어줘")):
+                    r = subprocess.run([python, "-I", str(SCRIPT), "--project", str(self.project), "--session", "a", *argv], capture_output=True, text=True,
+                                       env={"HOME": str(config.parent), "PATH": "/usr/bin:/bin", "COMPASS_LANG": "ko"})
+                    self.assertEqual(r.returncode, 1, (python, argv))
+                    self.assertNotIn("Traceback", r.stderr, (python, argv))
+                    self.assertIn(".config/compass/config.json (Permission denied)", r.stderr, (python, argv))
+        finally:
+            config.chmod(0o700)
+
+    def test_ignore_file_is_never_left_empty(self):
+        ignore = self.project / ".compass/.gitignore"
+        real = pathlib.Path.write_text
+
+        def full(path, text, *args, **kwargs):  # 파일은 만들어지지만 내용을 쓰지 못한다
+            real(path, "", *args, **kwargs)
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(pathlib.Path, "write_text", full):
+            code, out = self.run_as("a", "setup")
+        self.assertEqual(code, 1)
+        self.assertIn("No space left on device", out)
+        self.assertFalse(ignore.exists())
+        ignore.write_text("")  # 0.8.4까지 남았을 수 있는 빈 파일
+        self.assertEqual(self.run_as("a", "setup")[0], 0)
+        self.assertEqual(ignore.read_text(encoding="utf-8"), estc.names.IGNORE)
+        ignore.write_text("mine\n")
+        self.run_as("a", "setup")
+        self.assertEqual(ignore.read_text(), "mine\n")  # 내용이 있으면 건드리지 않는다
+
     def test_error_without_a_file_name_is_reported(self):
         with mock.patch.object(estc, "cmd_setup", side_effect=OSError(28, "No space left on device")):
             code, out = self.run_as("a", "setup")
